@@ -81,7 +81,7 @@ export default function Checkout() {
                   <span className="font-semibold text-foreground">Protocolo:</span> {protocolo.numero_protocolo}
                 </p>
                 <p className="text-sm text-muted-foreground break-all">
-                  <span className="font-semibold text-foreground">Agente:</span> {protocolo.nome_agente || protocolo.profiles?.nome}
+                  <span className="font-semibold text-foreground">Condutor:</span> {protocolo.nome_agente || protocolo.profiles?.nome}
                 </p>
                 <p className="text-sm text-muted-foreground">
                   <span className="font-semibold text-foreground">Desde:</span> {format(new Date(protocolo.data_hora_empenho), "dd/MM/yyyy HH:mm")}

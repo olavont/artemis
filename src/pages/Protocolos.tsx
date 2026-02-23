@@ -117,7 +117,7 @@ export default function Protocolos() {
             <div className="relative flex-1 min-w-0">
               <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
-                placeholder="Buscar por protocolo, viatura, placa, agente ou local..."
+                placeholder="Buscar por protocolo, viatura, placa, condutor ou local..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className="pl-10"
@@ -160,7 +160,7 @@ export default function Protocolos() {
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 w-full max-w-full">
                 <div className="space-y-1 min-w-0 w-full sm:w-auto flex-1 overflow-hidden">
                   <p className="text-sm text-muted-foreground truncate">
-                    Agente: {protocolo.profiles?.nome || "N/A"}
+                    Condutor: {protocolo.profiles?.nome || "N/A"}
                   </p>
                   <p className="text-sm text-muted-foreground">
                     Data: {format(new Date(protocolo.data_hora_empenho), "dd/MM/yyyy HH:mm", { locale: ptBR })}

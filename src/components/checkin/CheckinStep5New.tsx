@@ -34,7 +34,6 @@ interface CheckinStep5NewProps {
   };
   step2Data: {
     nivel_combustivel: string;
-    nivel_oleo: string;
     condicoes_mecanicas: string;
     condicoes_mecanicas_observacao: string;
   };
@@ -45,15 +44,15 @@ interface CheckinStep5NewProps {
   onObservacaoChange: (value: string) => void;
 }
 
-export function CheckinStep5New({ 
-  viaturaInfo, 
-  step1Data, 
-  step2Data, 
-  step3Data, 
+export function CheckinStep5New({
+  viaturaInfo,
+  step1Data,
+  step2Data,
+  step3Data,
   step4Data,
   items,
-  observacaoGeral, 
-  onObservacaoChange 
+  observacaoGeral,
+  onObservacaoChange
 }: CheckinStep5NewProps) {
 
   const getStatusIcon = (situacao: string) => {
@@ -89,21 +88,15 @@ export function CheckinStep5New({
     return labels[value] || value;
   };
 
-  const getOilLabel = (value: string) => {
-    const labels: Record<string, string> = {
-      alto: "Alto",
-      medio: "Médio",
-      baixo: "Baixo"
-    };
-    return labels[value] || value;
-  };
+
 
   const getPhotoLabel = (tipo: string) => {
     const labels: Record<string, string> = {
       frente: "Frente",
       lateral_esquerda: "Lateral Esquerda",
       lateral_direita: "Lateral Direita",
-      traseira: "Traseira"
+      traseira: "Traseira",
+      quilometragem: "Quilometragem"
     };
     return labels[tipo] || tipo;
   };
@@ -146,7 +139,7 @@ export function CheckinStep5New({
           <h3 className="font-semibold">Dados Gerais</h3>
           <div className="grid gap-2 text-sm">
             <div className="flex justify-between">
-              <span className="text-muted-foreground">Agente Responsável:</span>
+              <span className="text-muted-foreground">Condutor Responsável:</span>
               <span className="font-medium">{step1Data.agente_nome || "-"}</span>
             </div>
             {step1Data.agentes_acompanhantes.filter(a => a).length > 0 && (
@@ -184,13 +177,7 @@ export function CheckinStep5New({
               </span>
               <span className="font-medium">{getFuelLabel(step2Data.nivel_combustivel) || "-"}</span>
             </div>
-            <div className="flex justify-between items-center">
-              <span className="text-muted-foreground flex items-center gap-1">
-                <Droplets className="h-3 w-3" />
-                Nível de Óleo:
-              </span>
-              <span className="font-medium">{getOilLabel(step2Data.nivel_oleo) || "-"}</span>
-            </div>
+
             <div className="flex justify-between items-center">
               <span className="text-muted-foreground flex items-center gap-1">
                 <Wrench className="h-3 w-3" />

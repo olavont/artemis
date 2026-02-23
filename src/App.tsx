@@ -16,6 +16,9 @@ import Checkin from "./pages/Checkin";
 import CheckinForm from "./pages/CheckinForm";
 import Checkout from "./pages/Checkout";
 import CheckoutForm from "./pages/CheckoutForm";
+import Sinistros from "./pages/Sinistros";
+import Equipes from "./pages/Equipes";
+import Localidades from "./pages/Localidades";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -59,6 +62,30 @@ const App = () => (
             element={
               <Layout>
                 <Protocolos />
+              </Layout>
+            }
+          />
+          <Route
+            path="/sinistros"
+            element={
+              <Layout>
+                <Sinistros />
+              </Layout>
+            }
+          />
+          <Route
+            path="/equipes"
+            element={
+              <Layout>
+                <Equipes />
+              </Layout>
+            }
+          />
+          <Route
+            path="/localidades"
+            element={
+              <Layout>
+                <Localidades />
               </Layout>
             }
           />

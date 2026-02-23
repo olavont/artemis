@@ -3,6 +3,7 @@ import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Plus, X, MapPin } from "lucide-react";
 import VehicleLocationMap from "@/components/VehicleLocationMap";
 import { useState, useEffect } from "react";
@@ -13,6 +14,7 @@ interface CheckinStep1NewProps {
     agente_nome: string;
     agentes_acompanhantes: string[];
     motivo: string;
+    obs?: string;
     km_atual: string;
     latitude: number | null;
     longitude: number | null;
@@ -137,14 +139,14 @@ export function CheckinStep1New({ data, onChange, vehicleInfo, kmMinimo, tipo = 
         <CardDescription>Etapa 1 de 5 - Informações do agente e localização</CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
-        {/* Nome do Agente */}
+        {/* Nome do Condutor */}
         <div className="space-y-2">
           <Label htmlFor="agente_nome" className="text-base font-semibold">
-            Nome do Agente *
+            Nome do Condutor *
           </Label>
           <Input
             id="agente_nome"
-            placeholder="Nome completo do agente responsável"
+            placeholder="Nome completo do condutor responsável"
             value={data.agente_nome}
             onChange={(e) => onChange("agente_nome", e.target.value)}
             required
@@ -154,7 +156,7 @@ export function CheckinStep1New({ data, onChange, vehicleInfo, kmMinimo, tipo = 
         {/* Agentes Acompanhantes (Copiloto) */}
         <div className="space-y-3">
           <Label className="text-base font-semibold">
-            Agente Copiloto (máximo 4)
+            Copiloto (máximo 4)
           </Label>
           {data.agentes_acompanhantes.map((agente, index) => (
             <div key={index} className="flex gap-2">
@@ -186,20 +188,54 @@ export function CheckinStep1New({ data, onChange, vehicleInfo, kmMinimo, tipo = 
           )}
         </div>
 
-        {/* Motivo */}
-        <div className="space-y-2">
-          <Label htmlFor="motivo" className="text-base font-semibold">
-            Motivo *
-          </Label>
-          <Textarea
-            id="motivo"
-            placeholder={motivoPlaceholder}
-            value={data.motivo}
-            onChange={(e) => onChange("motivo", e.target.value)}
-            rows={3}
-            required
-          />
-        </div>
+        {/* Finalidade/Motivo */}
+        {tipo === "checkin" ? (
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="motivo" className="text-base font-semibold">
+                Finalidade de uso *
+              </Label>
+              <Select value={data.motivo} onValueChange={(value) => onChange("motivo", value)}>
+                <SelectTrigger id="motivo" className="w-full">
+                  <SelectValue placeholder="Selecione a finalidade..." />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="Deslocamento">Deslocamento</SelectItem>
+                  <SelectItem value="Patrulha">Patrulha</SelectItem>
+                  <SelectItem value="Reunião">Reunião</SelectItem>
+                  <SelectItem value="Viagem">Viagem</SelectItem>
+                  <SelectItem value="Outro">Outro</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="obs" className="text-base font-semibold">
+                Obs (Justificativa)
+              </Label>
+              <Textarea
+                id="obs"
+                placeholder="Descreva a justificativa ou detalhes do empenho..."
+                value={data.obs || ""}
+                onChange={(e) => onChange("obs", e.target.value)}
+                rows={3}
+              />
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <Label htmlFor="motivo" className="text-base font-semibold">
+              Motivo / Observações *
+            </Label>
+            <Textarea
+              id="motivo"
+              placeholder={motivoPlaceholder}
+              value={data.motivo}
+              onChange={(e) => onChange("motivo", e.target.value)}
+              rows={3}
+              required
+            />
+          </div>
+        )}
 
         {/* Quilometragem Atual */}
         <div className="space-y-2">

@@ -59,19 +59,18 @@ Baseado na implementação em `Auth.tsx`:
 
 ### 2.2 Matriz de Permissões
 
-| Recurso | Admin | Gestor | Agente |
-|---------|-------|--------|--------|
-| Ver viaturas | ✅ | ✅ | ✅ |
-| Criar/Editar/Deletar viaturas | ✅ | ✅ | ❌ |
-| Ver itens | ✅ | ✅ | ✅ |
-| Gerenciar itens | ✅ | ✅ | ❌ |
-| Ver todos os protocolos | ✅ | ✅ | ❌ |
-| Ver próprios protocolos | ✅ | ✅ | ✅ |
-| Criar protocolos | ✅ | ✅ | ✅ |
-| Ver perfis de usuários | ✅ | ✅ | ❌ |
-| Gerenciar perfis | ✅ | ❌ | ❌ |
-| Ver logs de auditoria | ✅ | ✅ | ❌ |
-| Ver dashboard completo | ✅ | ✅ | ❌ |
+| Módulo | Admin/Supervisor | Agente |
+|--------|------------------|--------|
+| **Check-in** | Acesso total | Acesso total |
+| **Check-out** | Acesso total | Acesso total |
+| **Viaturas** | Visualizar todas do tenant e editar | Visualizar apenas da sua equipe |
+| **Itens** | Visualizar, editar e cadastrar | Visualizar todos |
+| **Protocolos** | Visualizar todos do tenant | Visualizar apenas os seus |
+| **Sinistro** | Visualizar todos do tenant e cadastrar | Visualizar apenas os seus e cadastrar |
+| **Equipes** | Acesso total | Sem acesso |
+| **Localidades** | Acesso total | Sem acesso |
+| **Perfis/Usuarios** | Acesso total | Sem acesso |
+| **Dashboard** | Acesso total | Sem acesso |
 
 ### 2.3 Função de Verificação de Permissão
 ```sql

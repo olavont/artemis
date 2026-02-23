@@ -20,6 +20,7 @@ const photoTypes = [
   { tipo: "lateral_esquerda", label: "Lateral Esquerda", required: true },
   { tipo: "lateral_direita", label: "Lateral Direita", required: true },
   { tipo: "traseira", label: "Traseira do Veículo", required: true },
+  { tipo: "quilometragem", label: "Quilometragem (Painel)", required: true },
 ];
 
 export function CheckinStep4New({ data, onChange }: CheckinStep4NewProps) {
@@ -27,10 +28,10 @@ export function CheckinStep4New({ data, onChange }: CheckinStep4NewProps) {
 
   const handleFileChange = (tipo: string, event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
-    
+
     // Reset input value to allow re-selecting the same file
     event.target.value = '';
-    
+
     if (!file) return;
 
     // Validate file type
@@ -81,7 +82,7 @@ export function CheckinStep4New({ data, onChange }: CheckinStep4NewProps) {
                 <Label className="text-base font-semibold">
                   {label} {required && "*"}
                 </Label>
-                
+
                 {photo ? (
                   <div className="relative aspect-video rounded-lg overflow-hidden border">
                     <img

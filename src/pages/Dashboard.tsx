@@ -7,8 +7,17 @@ import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/
 import { format, subDays, startOfDay } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { isKeycloakUser, proxyFetch } from "@/hooks/useProxyData";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import { Button } from "@/components/ui/button";
+import { Check, ChevronsUpDown } from "lucide-react";
+import { cn } from "@/lib/utils";
+
+import { useToast } from "@/hooks/use-toast";
 
 export default function Dashboard() {
+  const { toast } = useToast();
   const [stats, setStats] = useState({
     totalViaturas: 0,
     disponiveis: 0,
@@ -19,19 +28,54 @@ export default function Dashboard() {
   const [protocolosPorDia, setProtocolosPorDia] = useState<{ data: string; quantidade: number }[]>([]);
   const [tempoMedioEmpenho, setTempoMedioEmpenho] = useState<string>("0h 0min");
   const [mediaKmPercorridos, setMediaKmPercorridos] = useState<string>("0.0");
+  const [divergenciasCount, setDivergenciasCount] = useState<number>(0);
+  const [divergenciasList, setDivergenciasList] = useState<any[]>([]);
+  const [sinistrosCount, setSinistrosCount] = useState<number>(0);
   const [periodo, setPeriodo] = useState(7);
+  const [equipes, setEquipes] = useState<any[]>([]);
+  const [localidades, setLocalidades] = useState<any[]>([]);
+  const [selectedEquipe, setSelectedEquipe] = useState<string>("all");
+  const [selectedLocalidade, setSelectedLocalidade] = useState<string>("all");
+  const [isGestor, setIsGestor] = useState<boolean>(false);
+  const [openLocalidade, setOpenLocalidade] = useState(false);
+  const [openEquipe, setOpenEquipe] = useState(false);
+
+  useEffect(() => {
+    fetchFilterContext();
+  }, []);
+
+  const fetchFilterContext = async () => {
+    if (isKeycloakUser()) {
+      const { data, error } = await proxyFetch<any>("get_dashboard_filters_context");
+      if (!error && data) {
+        setEquipes(data.equipes || []);
+        setLocalidades(data.localidades || []);
+        setIsGestor(data.isGestorOrAdmin);
+
+        if (!data.isGestorOrAdmin) {
+          if (data.userEquipeId) setSelectedEquipe(data.userEquipeId);
+          if (data.userLocalidadeId) setSelectedLocalidade(data.userLocalidadeId);
+        }
+      }
+    }
+  };
 
   useEffect(() => {
     fetchStats();
     fetchProtocolosStats();
-  }, [periodo]);
+  }, [periodo, selectedEquipe, selectedLocalidade]);
 
   const fetchStats = async () => {
     if (isKeycloakUser()) {
-      const { data, error } = await proxyFetch<any>("get_dashboard_stats", { periodo });
+      const payload: any = { periodo };
+      if (selectedEquipe !== "all") payload.equipe_id = selectedEquipe;
+      if (selectedLocalidade !== "all") payload.localidade_id = selectedLocalidade;
+
+      const { data, error } = await proxyFetch<any>("get_dashboard_stats", payload);
       if (!error && data) {
         if (data.viaturas) {
           const viaturas = data.viaturas;
+          processNotifications(viaturas);
           setStats({
             totalViaturas: viaturas.length,
             disponiveis: viaturas.filter((v: any) => v.status_operacional === "disponivel").length,
@@ -43,7 +87,7 @@ export default function Dashboard() {
             ).length,
           });
         }
-        
+
         // Process tempo médio from proxy
         if (data.tempoMedioMinutos !== undefined && data.tempoMedioMinutos > 0) {
           const horas = Math.floor(data.tempoMedioMinutos / 60);
@@ -52,14 +96,30 @@ export default function Dashboard() {
         } else {
           setTempoMedioEmpenho("0h 0min");
         }
-        
+
         // Process média km from proxy
         if (data.mediaKm !== undefined && data.mediaKm > 0) {
           setMediaKmPercorridos(data.mediaKm.toFixed(1));
         } else {
           setMediaKmPercorridos("0.0");
         }
-        
+
+        // Process divergencias from proxy
+        if (data.divergenciasCount !== undefined) {
+          setDivergenciasCount(data.divergenciasCount);
+          setDivergenciasList(data.divergenciasList || []);
+        } else {
+          setDivergenciasCount(0);
+          setDivergenciasList([]);
+        }
+
+        // Process sinistros from proxy
+        if (data.sinistrosCount !== undefined) {
+          setSinistrosCount(data.sinistrosCount);
+        } else {
+          setSinistrosCount(0);
+        }
+
         // Process protocolos por dia from proxy
         if (data.protocolosPorDia) {
           const contagemPorDia: Record<string, number> = {};
@@ -85,9 +145,10 @@ export default function Dashboard() {
 
     const { data: viaturas } = await supabase
       .from("viaturas")
-      .select("status_operacional");
+      .select("status_operacional, km_atual, proxima_revisao");
 
     if (viaturas) {
+      processNotifications(viaturas);
       setStats({
         totalViaturas: viaturas.length,
         disponiveis: viaturas.filter((v) => v.status_operacional === "disponivel").length,
@@ -97,6 +158,36 @@ export default function Dashboard() {
             v.status_operacional === "manutencao" ||
             v.status_operacional === "inoperante"
         ).length,
+      });
+    }
+  };
+
+  const processNotifications = (viaturas: any[]) => {
+    const warning = viaturas.filter((v) => {
+      if (!v.proxima_revisao) return false;
+      const diff = v.proxima_revisao - (v.km_atual || 0);
+      return diff <= 500 && diff >= 0;
+    });
+
+    const overdue = viaturas.filter((v) => {
+      if (!v.proxima_revisao) return false;
+      return (v.km_atual || 0) > v.proxima_revisao;
+    });
+
+    if (warning.length > 0) {
+      toast({
+        title: "Atenção: Revisão Próxima",
+        description: "Sua equipe tem viaturas próximo do período de revisão.",
+        variant: "default",
+        className: "bg-yellow-500 text-white border-none",
+      });
+    }
+
+    if (overdue.length > 0) {
+      toast({
+        title: "Alerta: Revisão Atrasada",
+        description: "Sua equipe tem viaturas com a revisão atrasada.",
+        variant: "destructive",
       });
     }
   };
@@ -211,6 +302,48 @@ export default function Dashboard() {
         setMediaKmPercorridos(media.toFixed(1));
       }
     }
+
+    // Fetch divergencias for direct Supabase usage
+    const { count: divCount } = await supabase
+      .from('checklists_veiculo')
+      .select('checklist_itens!inner(situacao)', { count: 'exact', head: true })
+      .eq('tipo_checklist', 'devolucao')
+      .in('checklist_itens.situacao', ['ausente', 'incompleto']);
+
+    setDivergenciasCount(divCount || 0);
+
+    const { data: divListResult } = await supabase
+      .from('checklists_veiculo')
+      .select(`
+        id,
+        created_at,
+        checklist_itens!inner(situacao),
+        protocolos_devolucao!inner (
+          id,
+          data_hora_devolucao,
+          nome_agente,
+          protocolos_empenho!inner (
+            id,
+            numero_protocolo,
+            viaturas (prefixo, placa)
+          )
+        )
+      `)
+      .eq('tipo_checklist', 'devolucao')
+      .in('checklist_itens.situacao', ['ausente', 'incompleto'])
+      .order('created_at', { ascending: false })
+      .limit(20);
+
+    setDivergenciasList(
+      (divListResult || []).map((d: any) => ({
+        numero_protocolo: d.protocolos_devolucao?.protocolos_empenho?.numero_protocolo,
+        data_hora_devolucao: d.protocolos_devolucao?.data_hora_devolucao,
+        nome_agente: d.protocolos_devolucao?.nome_agente,
+        viatura: d.protocolos_devolucao?.protocolos_empenho?.viaturas ?
+          `${d.protocolos_devolucao.protocolos_empenho.viaturas.prefixo} - ${d.protocolos_devolucao.protocolos_empenho.viaturas.placa}` : 'N/A',
+        protocolo_empenho_id: d.protocolos_devolucao?.protocolos_empenho?.id
+      }))
+    );
   };
 
   const statCards = [
@@ -253,6 +386,144 @@ export default function Dashboard() {
         </p>
       </div>
 
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-4 bg-muted/40 p-4 rounded-lg border">
+        <div className="flex flex-col w-full sm:w-auto">
+          <label className="text-xs text-muted-foreground font-medium mb-1">Localidade</label>
+          <Popover open={openLocalidade} onOpenChange={setOpenLocalidade}>
+            <PopoverTrigger asChild>
+              <Button
+                variant="outline"
+                role="combobox"
+                aria-expanded={openLocalidade}
+                disabled={!isGestor}
+                className="w-full sm:w-[250px] justify-between text-sm h-10 px-3 py-2"
+              >
+                <div className="flex-1 text-left truncate">
+                  {selectedLocalidade === "all"
+                    ? "Todas as Localidades"
+                    : localidades.find((l) => l.id === selectedLocalidade)?.nome || "Localidade Desconhecida"}
+                </div>
+                <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="w-full sm:w-[250px] p-0" align="start">
+              <Command>
+                <CommandInput placeholder="Buscar localidade..." />
+                <CommandList>
+                  <CommandEmpty>Nenhuma localidade encontrada.</CommandEmpty>
+                  <CommandGroup>
+                    <CommandItem
+                      value="all"
+                      onSelect={() => {
+                        setSelectedLocalidade("all");
+                        setOpenLocalidade(false);
+                      }}
+                    >
+                      <Check
+                        className={cn(
+                          "mr-2 h-4 w-4",
+                          selectedLocalidade === "all" ? "opacity-100" : "opacity-0"
+                        )}
+                      />
+                      Todas as Localidades
+                    </CommandItem>
+                    {localidades.map((l) => (
+                      <CommandItem
+                        key={l.id}
+                        value={l.nome}
+                        onSelect={() => {
+                          setSelectedLocalidade(l.id);
+                          setOpenLocalidade(false);
+                        }}
+                      >
+                        <Check
+                          className={cn(
+                            "mr-2 h-4 w-4",
+                            selectedLocalidade === l.id ? "opacity-100" : "opacity-0"
+                          )}
+                        />
+                        {l.nome}
+                      </CommandItem>
+                    ))}
+                  </CommandGroup>
+                </CommandList>
+              </Command>
+            </PopoverContent>
+          </Popover>
+        </div>
+
+        <div className="flex flex-col w-full sm:w-auto">
+          <label className="text-xs text-muted-foreground font-medium mb-1">Equipe</label>
+          <Popover open={openEquipe} onOpenChange={setOpenEquipe}>
+            <PopoverTrigger asChild>
+              <Button
+                variant="outline"
+                role="combobox"
+                aria-expanded={openEquipe}
+                disabled={!isGestor}
+                className="w-full sm:w-[250px] justify-between text-sm h-10 px-3 py-2"
+              >
+                <div className="flex-1 text-left truncate">
+                  {selectedEquipe === "all"
+                    ? "Todas as Equipes"
+                    : equipes.find((e) => e.id === selectedEquipe)?.nome || "Equipe Desconhecida"}
+                </div>
+                <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="w-full sm:w-[250px] p-0" align="start">
+              <Command>
+                <CommandInput placeholder="Buscar equipe..." />
+                <CommandList>
+                  <CommandEmpty>Nenhuma equipe encontrada.</CommandEmpty>
+                  <CommandGroup>
+                    <CommandItem
+                      value="all"
+                      onSelect={() => {
+                        setSelectedEquipe("all");
+                        setOpenEquipe(false);
+                      }}
+                    >
+                      <Check
+                        className={cn(
+                          "mr-2 h-4 w-4",
+                          selectedEquipe === "all" ? "opacity-100" : "opacity-0"
+                        )}
+                      />
+                      Todas as Equipes
+                    </CommandItem>
+                    {equipes.filter(e => selectedLocalidade === "all" || true).map((e) => (
+                      <CommandItem
+                        key={e.id}
+                        value={e.nome}
+                        onSelect={() => {
+                          setSelectedEquipe(e.id);
+                          setOpenEquipe(false);
+                        }}
+                      >
+                        <Check
+                          className={cn(
+                            "mr-2 h-4 w-4",
+                            selectedEquipe === e.id ? "opacity-100" : "opacity-0"
+                          )}
+                        />
+                        {e.nome}
+                      </CommandItem>
+                    ))}
+                  </CommandGroup>
+                </CommandList>
+              </Command>
+            </PopoverContent>
+          </Popover>
+        </div>
+        {!isGestor && (
+          <div className="mt-auto py-2 text-xs text-muted-foreground flex items-center w-full sm:w-auto">
+            <span className="shrink-0 w-2 h-2 rounded-full bg-blue-500 mr-2"></span>
+            Visão restrita à sua equipe e localidade
+          </div>
+        )}
+      </div>
+
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         {statCards.map((stat) => (
           <Card key={stat.title} className="hover:shadow-md transition-shadow">
@@ -271,7 +542,7 @@ export default function Dashboard() {
         ))}
       </div>
 
-      <div className="grid gap-6 md:grid-cols-3">
+      <div className="grid gap-6 md:grid-cols-3 lg:grid-cols-5">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2 space-y-0">
             <CardTitle className="text-sm font-medium">Tempo Médio de Empenho</CardTitle>
@@ -300,6 +571,19 @@ export default function Dashboard() {
 
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2 space-y-0">
+            <CardTitle className="text-sm font-medium">Protocolos com Divergências</CardTitle>
+            <AlertTriangle className="w-4 h-4 text-destructive" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold text-destructive">{divergenciasCount}</div>
+            <p className="text-xs text-muted-foreground mt-1">
+              Itens ausentes/incompletos
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between pb-2 space-y-0">
             <CardTitle className="text-sm font-medium">Viaturas por Status</CardTitle>
             <TrendingUp className="w-4 h-4 text-muted-foreground" />
           </CardHeader>
@@ -318,8 +602,57 @@ export default function Dashboard() {
             </div>
           </CardContent>
         </Card>
+
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between pb-2 space-y-0">
+            <CardTitle className="text-sm font-medium">Sinistros</CardTitle>
+            <AlertTriangle className="w-4 h-4 text-warning" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold">{sinistrosCount}</div>
+            <p className="text-xs text-muted-foreground mt-1">
+              Últimos {periodo} dias
+            </p>
+          </CardContent>
+        </Card>
       </div>
 
+      <Card>
+        <CardHeader>
+          <CardTitle>Lista de Protocolos com Divergências</CardTitle>
+          <CardDescription>Últimos protocolos com itens ausentes, incompletos ou avariados no momento da devolução</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {divergenciasList && divergenciasList.length > 0 ? (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Protocolo</TableHead>
+                  <TableHead>Data de Devolução</TableHead>
+                  <TableHead>Viatura</TableHead>
+                  <TableHead>Agente</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {divergenciasList.map((div, i) => (
+                  <TableRow key={i}>
+                    <TableCell className="font-medium">{div.numero_protocolo}</TableCell>
+                    <TableCell>
+                      {div.data_hora_devolucao ? format(new Date(div.data_hora_devolucao), "dd/MM/yyyy HH:mm", { locale: ptBR }) : '-'}
+                    </TableCell>
+                    <TableCell>{div.viatura}</TableCell>
+                    <TableCell>{div.nome_agente}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          ) : (
+            <div className="flex justify-center items-center py-8 text-muted-foreground bg-muted/20 border border-dashed rounded-md">
+              Não há protocolos com divergência registrados.
+            </div>
+          )}
+        </CardContent>
+      </Card>
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between">
@@ -377,6 +710,6 @@ export default function Dashboard() {
           )}
         </CardContent>
       </Card>
-    </div>
+    </div >
   );
 }

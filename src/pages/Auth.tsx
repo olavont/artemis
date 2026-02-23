@@ -45,7 +45,7 @@ export default function Auth() {
   const { toast } = useToast();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [client, setClient] = useState(KEYCLOAK_REALM);
+  const [client, setClient] = useState("");
   const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
@@ -75,137 +75,113 @@ export default function Auth() {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!username || !password) {
-      handleDisplayError("Campos obrigatórios", "Por favor, preencha usuário e senha.");
+    if (!username || !password || !client) {
+      handleDisplayError("Campos obrigatórios", "Por favor, preencha cliente, usuário e senha.");
       return;
     }
 
     setIsLoading(true);
 
     try {
-      const isNative = Capacitor.isNativePlatform();
-      // Always use centralized public config (Lovable published apps may not have import.meta.env).
-      const keycloakBaseUrl = KEYCLOAK_BASE_URL;
-      // Use client input as realm if provided, otherwise default to config
-      const realm = client || KEYCLOAK_REALM;
-      const clientId = KEYCLOAK_CLIENT_ID;
-
-      // 1. Get Token (Direct Access Grant)
-      const tokenParams = new URLSearchParams();
-      tokenParams.append("client_id", clientId);
-      tokenParams.append("grant_type", "password");
-      tokenParams.append("username", username);
-      tokenParams.append("password", password);
-      tokenParams.append("scope", "openid profile email");
-
-      const tokenResponse = await httpPost(
-        `${keycloakBaseUrl}/realms/${realm}/protocol/openid-connect/token`,
-        { "Content-Type": "application/x-www-form-urlencoded" },
-        tokenParams.toString()
-      );
-
-      if (tokenResponse.status !== 200) {
-        const errorData = tokenResponse.data;
-        throw new Error(errorData.error_description || "Falha na autenticação");
-      }
-
-      const tokenData = tokenResponse.data;
-
-      // 2. Get User Info
-      const userInfoResponse = await httpGet(
-        `${keycloakBaseUrl}/realms/${realm}/protocol/openid-connect/userinfo`,
-        { Authorization: `Bearer ${tokenData.access_token}` }
-      );
-
-      if (userInfoResponse.status !== 200) {
-        throw new Error("Falha ao obter dados do usuário");
-      }
-
-      const userInfo = userInfoResponse.data;
-
-      if (!userInfo?.sub) {
-        throw new Error("Login inválido: 'sub' não retornado pelo /userinfo");
-      }
-
-      // 3. Uranus Role & Tenant Sync
-      // Username for Uranus seems to be preferred_username
-      const uranusUsername = userInfo.preferred_username || username;
-
-      let appRole = "agente";
-      let userTenant = null;
-
-      // IMPORTANT (web): Uranus endpoint can fail due to CORS.
-      // Fetch Uranus data via Supabase Edge Function (server-side) to avoid browser CORS issues.
-      const { data: uranusResult, error: uranusInvokeError } = await supabase.functions.invoke("proxy-data", {
-        body: {
-          action: "get_uranus_user",
-          userId: userInfo.sub,
-          params: {
-            access_token: tokenData.access_token,
-            username: uranusUsername,
-            master_tenant: client || undefined // Pass dynamic client as master_tenant
-          },
-        },
+      // 0. Fetch Client Configuration from S3 via Edge Function
+      console.log(`Fetching config for client: ${client}`);
+      const { data: configData, error: configError } = await supabase.functions.invoke('get-client-config', {
+        body: { client }
       });
 
-      if (uranusInvokeError || !uranusResult?.success) {
-        console.warn("Falha ao buscar dados Uranus via proxy-data", uranusInvokeError || uranusResult);
-      } else {
-        const uranusData = uranusResult.data;
-        const userData = uranusData?.data || uranusData;
-
-        userTenant =
-          userData?.tenant ||
-          (userData?.attributes?.tenant ? userData.attributes.tenant[0] : null);
-
-        const groups = userData?.groups || [];
-        const activeGroups = groups.filter((g: any) => g?.active);
-        const groupIdentifiers = activeGroups.flatMap((g: any) => [
-          String(g?.name || "").toLowerCase(),
-          String(g?.alias || "").toLowerCase(),
-        ]);
-
-        const isGestorOrAdmin = groupIdentifiers.some((id: string) =>
-          id.includes("administrador") ||
-          id.includes("supervisor") ||
-          id.includes("admin") ||
-          id.includes("gestor")
-        );
-
-        if (isGestorOrAdmin) appRole = "gestor";
+      if (configError || !configData || configData.error) {
+        console.error("Config fetch error:", configError || configData?.error);
+        throw new Error(`Erro ao buscar configuração do cliente. Verifique o ID do cliente.`);
       }
 
-      // 4. Sync to Supabase Profile with Tenant
-      const profileData = {
-        id: userInfo.sub,
-        nome: userInfo.name || userInfo.preferred_username || "Usuário",
-        matricula: userInfo.preferred_username,
-        perfil: appRole as "agente" | "gestor" | "admin",
-        ativo: true,
-        updated_at: new Date().toISOString(),
-        tenant: userTenant // New Field
+      // Extract config with fallbacks to public constants if keys are missing (though S3 should be the source of truth)
+      // Note: We strip trailing slashes to be safe
+      const stripSlash = (url: string) => url.endsWith('/') ? url.slice(0, -1) : url;
+
+      const keycloakUrl = stripSlash(configData.VITE_KEYCLOAK_BASE_URL || KEYCLOAK_BASE_URL);
+      const keycloakRealm = configData.VITE_KEYCLOAK_REALM || KEYCLOAK_REALM;
+      const keycloakClientId = configData.VITE_KEYCLOAK_CLIENT_ID || KEYCLOAK_CLIENT_ID;
+
+      let defaultUranusUrl = "https://gateway.des.aureaphygital.com.br/uranus";
+      // Infer production URL if Keycloak is production (SAAS2)
+      if (keycloakUrl.includes("prd-saas2") || keycloakRealm.includes("saas2")) {
+        defaultUranusUrl = "https://gateway.prd-saas2.aureaphigital.com.br/uranus";
+      }
+
+      const uranusApiUrl = stripSlash(configData.VITE_URANUS_API_URL || defaultUranusUrl);
+      const masterTenant = configData.VITE_URANUS_MASTER_TENANT || "des-aureaphigital";
+
+      console.log('Using Config:', { keycloakUrl, keycloakRealm, keycloakClientId, masterTenant });
+
+      // 1. Authenticate via Server-Side Proxy (Edge Function)
+      // We send credentials + config to uranus-login, which will:
+      // a) Authenticate against Keycloak (bypassing CORS)
+      // b) Verify with Uranus
+      // c) Mint a Supabase Session
+
+      const { data: loginData, error: loginError } = await supabase.functions.invoke('uranus-login', {
+        body: {
+          username: username,
+          password: password,
+          keycloakConfig: {
+            url: keycloakUrl,
+            realm: keycloakRealm,
+            clientId: keycloakClientId
+          },
+          uranusApiUrl,
+          masterTenant
+        }
+      });
+
+      if (loginError || !loginData || !loginData.token) {
+        console.error("Uranus Login Error:", loginError, loginData);
+        throw new Error(loginData?.error || loginError?.message || "Falha no login do Sistema (Uranus/Supabase)");
+      }
+
+      console.log("Uranus/Supabase Login Success:", loginData);
+
+      // Shim variables for compatibility with existing logic
+      // Shim variables for compatibility with existing logic
+      const userInfo = { ...loginData.user, sub: loginData.user.id, preferred_username: username };
+      const tokenData = {
+        token: loginData.keycloak_token, // Used by useProxyData
+        access_token: loginData.keycloak_token, // Standard name
+        refresh_token: ""
       };
 
-      // IMPORTANT: Keycloak users do not have a Supabase JWT, so direct upsert is blocked by RLS.
-      // Sync profile via proxy-data (service role).
-      const { data: syncResult, error: syncInvokeError } = await supabase.functions.invoke("proxy-data", {
-        body: { action: "sync_profile", userId: userInfo.sub, params: { profile: profileData } },
+      // 4. Set Supabase Session
+      const { error: sessionError } = await supabase.auth.setSession({
+        access_token: loginData.token,
+        refresh_token: tokenData.refresh_token || '', // We use KC refresh token as placeholder or empty if logic differs
       });
 
-      if (syncInvokeError || !syncResult?.success) {
-        console.error("Erro ao sincronizar perfil via proxy-data:", syncInvokeError || syncResult);
+      if (sessionError) {
+        console.warn("Supabase session set warning:", sessionError);
+        // We warn but proceed if we have the token
       }
 
-      // Store Tenant in LocalStorage
+      // 5. Persist Local Data (Maintain compatibility with existing app logic)
+
+      // Map profile from uranus-login response to app roles ('agente', 'gestor', 'admin')
+      // uranus-login returns 'admin', 'gestor', 'AGENTE' etc based on alias
+      const rawProfile = String(loginData.profile || "agente").toLowerCase();
+      let appRole = "agente";
+      if (rawProfile.includes("admin")) appRole = "admin";
+      else if (rawProfile.includes("gestor") || rawProfile.includes("super")) appRole = "gestor";
+
+      const userTenant = loginData.user?.tenant || loginData.user?.attributes?.tenant?.[0];
+
+      // Store Keycloak info for useProxyData hooks
+      localStorage.setItem("keycloak_user", JSON.stringify(userInfo));
+      localStorage.setItem("keycloak_tokens", JSON.stringify(tokenData));
+
+      // Store Tenant
       if (userTenant) {
         localStorage.setItem("user_tenant", userTenant);
       }
 
-      // We continue even if sync fails, but data may be missing.
-
-      // 5. Store Session
-      localStorage.setItem("keycloak_user", JSON.stringify(userInfo));
-      localStorage.setItem("keycloak_tokens", JSON.stringify(tokenData));
+      // Store Config (Optional, for other components)
+      localStorage.setItem("client_config", JSON.stringify(configData));
 
       toast({
         title: "Login realizado com sucesso!",

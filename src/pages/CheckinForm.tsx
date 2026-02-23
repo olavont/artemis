@@ -40,6 +40,7 @@ export default function CheckinForm() {
     agente_nome: "",
     agentes_acompanhantes: [] as string[],
     motivo: "",
+    obs: "",
     km_atual: "",
     latitude: null as number | null,
     longitude: null as number | null,
@@ -47,9 +48,9 @@ export default function CheckinForm() {
   });
 
   // Step 2 data
+  // Step 2 data
   const [step2Data, setStep2Data] = useState({
     nivel_combustivel: "",
-    nivel_oleo: "",
     condicoes_mecanicas: "",
     condicoes_mecanicas_observacao: ""
   });
@@ -63,6 +64,35 @@ export default function CheckinForm() {
 
   // Step 5 data
   const [observacaoGeral, setObservacaoGeral] = useState("");
+
+  useEffect(() => {
+    // Pre-fill Condutor name
+    const loadProfile = async () => {
+      try {
+        const userId = await getCurrentUserId();
+        if (userId) {
+          if (isKeycloakUser()) {
+            const { data } = await proxyFetch<any>("get_my_profile");
+            // Prioritize full_name, fall back to nome
+            const nameToUse = data?.full_name || data?.nome;
+            if (nameToUse) {
+              setStep1Data(prev => ({ ...prev, agente_nome: nameToUse }));
+            }
+          } else {
+            const { data } = await supabase.from("profiles").select("nome, full_name").eq("id", userId).single();
+            // Prioritize full_name, fall back to nome
+            const nameToUse = data?.full_name || data?.nome;
+            if (nameToUse) {
+              setStep1Data(prev => ({ ...prev, agente_nome: nameToUse }));
+            }
+          }
+        }
+      } catch (error) {
+        console.error("Error loading profile:", error);
+      }
+    };
+    loadProfile();
+  }, []);
 
   useEffect(() => {
     if (id) {
@@ -105,7 +135,8 @@ export default function CheckinForm() {
           .filter((item: any) => item.itens_viatura)
           .map((item: any) => ({
             id: item.itens_viatura!.id,
-            nome: item.itens_viatura!.nome
+            nome: item.itens_viatura!.nome,
+            codigo_patrimonio: item.itens_viatura!.codigo_patrimonio
           }));
         setItems(formattedItems);
         setHasItems(formattedItems.length > 0);
@@ -114,7 +145,7 @@ export default function CheckinForm() {
       const { data, error } = await supabase
         .from("viatura_itens_config")
         .select(`
-          itens_viatura (id, nome)
+          itens_viatura (id, nome, codigo_patrimonio)
         `)
         .eq("viatura_id", id);
 
@@ -123,7 +154,8 @@ export default function CheckinForm() {
           .filter(item => item.itens_viatura)
           .map(item => ({
             id: item.itens_viatura!.id,
-            nome: item.itens_viatura!.nome
+            nome: item.itens_viatura!.nome,
+            codigo_patrimonio: item.itens_viatura!.codigo_patrimonio
           }));
         setItems(formattedItems);
         setHasItems(formattedItems.length > 0);
@@ -145,7 +177,7 @@ export default function CheckinForm() {
       return false;
     }
     if (!step1Data.motivo.trim()) {
-      toast({ variant: "destructive", title: "Erro", description: "Motivo é obrigatório" });
+      toast({ variant: "destructive", title: "Erro", description: "Finalidade/Motivo é obrigatório" });
       return false;
     }
     if (!step1Data.km_atual) {
@@ -168,10 +200,6 @@ export default function CheckinForm() {
   const validateStep2 = () => {
     if (!step2Data.nivel_combustivel) {
       toast({ variant: "destructive", title: "Erro", description: "Nível de combustível é obrigatório" });
-      return false;
-    }
-    if (!step2Data.nivel_oleo) {
-      toast({ variant: "destructive", title: "Erro", description: "Nível de óleo é obrigatório" });
       return false;
     }
     if (!step2Data.condicoes_mecanicas) {
@@ -304,12 +332,12 @@ export default function CheckinForm() {
           viatura_id: id,
           nome_agente: step1Data.agente_nome,
           agentes_acompanhantes: step1Data.agentes_acompanhantes, // Add this
-          observacoes: `${step1Data.motivo}\n\n${observacaoGeral}`.trim(),
+          observacoes: `${step1Data.motivo}${step1Data.obs ? ` - Obs: ${step1Data.obs}` : ""}\n\n${observacaoGeral}`.trim(),
           local_empenho: step1Data.local,
           latitude_empenho: step1Data.latitude,
           longitude_empenho: step1Data.longitude,
           km_atual: parseInt(step1Data.km_atual) || null,
-          nivel_oleo: step2Data.nivel_oleo,
+          nivel_oleo: null,
           nivel_combustivel: parseFloat(step2Data.nivel_combustivel.replace("/", ".")) || null,
           condicoes_mecanicas: step2Data.condicoes_mecanicas,
           checklist_observacoes: step2Data.condicoes_mecanicas_observacao || null,
@@ -365,7 +393,7 @@ export default function CheckinForm() {
           agente_responsavel_id: userId,
           nome_agente: step1Data.agente_nome,
           agentes_acompanhantes: step1Data.agentes_acompanhantes, // Add this
-          observacoes: `${step1Data.motivo}\n\n${observacaoGeral}`.trim(),
+          observacoes: `${step1Data.motivo}${step1Data.obs ? ` - Obs: ${step1Data.obs}` : ""}\n\n${observacaoGeral}`.trim(),
           local_empenho: step1Data.local,
           latitude_empenho: step1Data.latitude,
           longitude_empenho: step1Data.longitude
@@ -386,7 +414,7 @@ export default function CheckinForm() {
           protocolo_empenho_id: protocolo.id,
           tipo_checklist: "empenho",
           km_atual: parseInt(step1Data.km_atual) || null,
-          nivel_oleo: step2Data.nivel_oleo,
+          nivel_oleo: null,
           nivel_combustivel: parseFloat(step2Data.nivel_combustivel.replace("/", ".")) || null,
           condicoes_mecanicas: step2Data.condicoes_mecanicas as "em_condicoes" | "sem_condicoes",
           observacoes: step2Data.condicoes_mecanicas_observacao || null

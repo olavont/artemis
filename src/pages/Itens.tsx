@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { Plus, Pencil, Search } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { isKeycloakUser, proxyFetch } from "@/hooks/useProxyData";
@@ -22,11 +23,15 @@ export default function Itens() {
     tipo: "equipamento" | "ferramenta" | "epi" | "documento" | "acessorio" | "outro";
     categoria: "seguranca" | "sinalizacao" | "mecanico" | "eletrico" | "comunicacao" | "outro";
     descricao: string;
+    possui_patrimonio: boolean;
+    codigo_patrimonio: string;
   }>({
     nome: "",
     tipo: "equipamento",
     categoria: "seguranca",
     descricao: "",
+    possui_patrimonio: false,
+    codigo_patrimonio: "",
   });
   const { toast } = useToast();
 
@@ -67,6 +72,16 @@ export default function Itens() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    // Validation: Require Asset Code if Flag is True
+    if (formData.possui_patrimonio && !formData.codigo_patrimonio?.trim()) {
+      toast({
+        variant: "destructive",
+        title: "Campo obrigatório",
+        description: "O Código de Patrimônio é obrigatório quando a flag 'Possui Patrimônio' está ativa.",
+      });
+      return;
+    }
 
     if (editingItem) {
       if (isKeycloakUser()) {
@@ -163,6 +178,8 @@ export default function Itens() {
       tipo: "equipamento",
       categoria: "seguranca",
       descricao: "",
+      possui_patrimonio: false,
+      codigo_patrimonio: "",
     });
     setEditingItem(null);
   };
@@ -174,6 +191,8 @@ export default function Itens() {
       tipo: item.tipo,
       categoria: item.categoria,
       descricao: item.descricao || "",
+      possui_patrimonio: item.possui_patrimonio || false,
+      codigo_patrimonio: item.codigo_patrimonio || "",
     });
     setDialogOpen(true);
   };
@@ -234,6 +253,33 @@ export default function Itens() {
                   required
                 />
               </div>
+
+              {/* Asset Code Flag and Input */}
+              <div className="flex flex-col gap-4 border p-4 rounded-md">
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="possui_patrimonio">Possui código de patrimônio?</Label>
+                  <Switch
+                    id="possui_patrimonio"
+                    checked={formData.possui_patrimonio}
+                    onCheckedChange={(checked) => setFormData({ ...formData, possui_patrimonio: checked })}
+                    className="data-[state=checked]:bg-green-600"
+                  />
+                </div>
+
+                {formData.possui_patrimonio && (
+                  <div className="space-y-2 animate-accordion-down">
+                    <Label htmlFor="codigo_patrimonio">Código de Patrimônio *</Label>
+                    <Input
+                      id="codigo_patrimonio"
+                      value={formData.codigo_patrimonio}
+                      onChange={(e) => setFormData({ ...formData, codigo_patrimonio: e.target.value })}
+                      placeholder="Ex: PAT-00123"
+                      required
+                    />
+                  </div>
+                )}
+              </div>
+
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label htmlFor="tipo">Tipo *</Label>
@@ -335,6 +381,12 @@ export default function Itens() {
                 <p className="text-sm text-muted-foreground">
                   {item.descricao || "Sem descrição"}
                 </p>
+                {/* Show Asset Code if exists */}
+                {item.possui_patrimonio && item.codigo_patrimonio && (
+                  <div className="mt-2 inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 border-transparent bg-secondary text-secondary-foreground hover:bg-secondary/80">
+                    Patrimônio: {item.codigo_patrimonio}
+                  </div>
+                )}
               </CardContent>
             </Card>
           ))}

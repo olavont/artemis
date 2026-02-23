@@ -145,20 +145,65 @@ Deno.serve(async (req) => {
         }
         break
 
-      case 'get_viaturas':
-        if (isGestorOrAdmin) {
-          let query = supabase
-            .from('viaturas')
-            .select('*')
-            .order('prefixo', { ascending: true })
-          query = addTenantFilter(query)
-          const result = await query
-          data = result.data
-          error = result.error
-        } else {
-          throw new Error('Unauthorized: Only gestors and admins can view vehicles')
+      case 'get_viaturas': {
+        let query = supabase
+          .from('viaturas')
+          .select('*')
+          .order('prefixo', { ascending: true })
+
+        query = addTenantFilter(query)
+
+        if (!isGestorOrAdmin) {
+          // For Agents, only return vehicles assigned to their teams
+          let userEquipeQuery = supabase
+            .from('equipe_membros')
+            .select('equipe_id')
+            .eq('user_id', userId)
+          userEquipeQuery = addTenantFilter(userEquipeQuery)
+
+          const userEquipeResult = await userEquipeQuery
+
+          if (userEquipeResult.error) {
+            throw userEquipeResult.error
+          }
+
+          const equipeIds = userEquipeResult.data?.map(e => e.equipe_id) || []
+
+          if (equipeIds.length === 0) {
+            // Agent has no teams, return empty list
+            data = []
+            error = null
+            break
+          }
+
+          let equipeViaturasQuery = supabase
+            .from('equipe_viaturas')
+            .select('viatura_id')
+            .in('equipe_id', equipeIds)
+          equipeViaturasQuery = addTenantFilter(equipeViaturasQuery)
+
+          const equipeViaturasResult = await equipeViaturasQuery
+
+          if (equipeViaturasResult.error) {
+            throw equipeViaturasResult.error
+          }
+
+          const allowedViaturaIds = equipeViaturasResult.data?.map(v => v.viatura_id) || []
+
+          if (allowedViaturaIds.length === 0) {
+            data = []
+            error = null
+            break
+          }
+
+          query = query.in('id', allowedViaturaIds)
         }
+
+        const result = await query
+        data = result.data
+        error = result.error
         break
+      }
 
       case 'get_viatura': {
         // All authenticated users can see vehicle details (filtered by tenant)
@@ -245,7 +290,7 @@ Deno.serve(async (req) => {
                 item_viatura_id,
                 situacao,
                 observacoes,
-                itens_viatura (id, nome, categoria)
+                itens_viatura (id, nome, categoria, codigo_patrimonio)
               )
             ),
             protocolos_devolucao (
@@ -273,7 +318,7 @@ Deno.serve(async (req) => {
                   item_viatura_id,
                   situacao,
                   observacoes,
-                  itens_viatura (id, nome, categoria)
+                  itens_viatura (id, nome, categoria, codigo_patrimonio)
                 )
               )
             )
@@ -306,7 +351,7 @@ Deno.serve(async (req) => {
           .from('viatura_itens_config')
           .select(`
             *,
-            itens_viatura (id, nome, categoria, tipo)
+            itens_viatura (id, nome, categoria, tipo, codigo_patrimonio)
           `)
           .eq('viatura_id', params.viatura_id)
         query = addTenantFilter(query)
@@ -585,17 +630,109 @@ Deno.serve(async (req) => {
         break
       }
 
+      case 'get_dashboard_filters_context': {
+        let equipesQuery = supabase.from('equipes').select('*').order('nome')
+        equipesQuery = addTenantFilter(equipesQuery)
+        const equipesResult = await equipesQuery
+
+        let localidadesQuery = supabase.from('localidades').select('*').order('nome')
+        localidadesQuery = addTenantFilter(localidadesQuery)
+        const localidadesResult = await localidadesQuery
+
+        let userEquipeId = null
+        let userLocalidadeId = null
+
+        let userEquipeQuery = supabase.from('equipe_membros').select('equipe_id').eq('user_id', userId).maybeSingle()
+        userEquipeQuery = addTenantFilter(userEquipeQuery)
+        const userEquipeResult = await userEquipeQuery
+
+        if (userEquipeResult.data) {
+          userEquipeId = userEquipeResult.data.equipe_id
+          let localidadeEquipeQuery = supabase.from('localidade_equipes').select('localidade_id').eq('equipe_id', userEquipeId).maybeSingle()
+          const localidadeEquipeResult = await localidadeEquipeQuery
+          if (localidadeEquipeResult.data) {
+            userLocalidadeId = localidadeEquipeResult.data.localidade_id
+          }
+        }
+
+        data = {
+          isGestorOrAdmin,
+          userEquipeId,
+          userLocalidadeId,
+          equipes: equipesResult.data || [],
+          localidades: localidadesResult.data || []
+        }
+        error = null
+        break
+      }
+
       case 'get_dashboard_stats': {
         const periodo = params?.periodo || 7
+        const filterEquipeId = params?.equipe_id
+        const filterLocalidadeId = params?.localidade_id
+
         const dataInicio = new Date()
         dataInicio.setDate(dataInicio.getDate() - periodo)
         dataInicio.setHours(0, 0, 0, 0)
         const dataInicioISO = dataInicio.toISOString()
 
+        let userEquipeId = null
+        if (!isGestorOrAdmin) {
+          let userEquipeQuery = supabase.from('equipe_membros').select('equipe_id').eq('user_id', userId).maybeSingle()
+          userEquipeQuery = addTenantFilter(userEquipeQuery)
+          const userEquipeResult = await userEquipeQuery
+          if (userEquipeResult.data) {
+            userEquipeId = userEquipeResult.data.equipe_id
+          }
+        }
+
+        const effectiveEquipeId = (!isGestorOrAdmin) ? userEquipeId : (filterEquipeId === 'all' ? null : filterEquipeId)
+        const effectiveLocalidadeId = (filterLocalidadeId === 'all' ? null : filterLocalidadeId)
+
+        let allowedEquipeIds: string[] = []
+        if (effectiveEquipeId) {
+          allowedEquipeIds = [effectiveEquipeId]
+        } else if (effectiveLocalidadeId) {
+          let locEqQuery = supabase.from('localidade_equipes').select('equipe_id').eq('localidade_id', effectiveLocalidadeId)
+          const locEqResult = await locEqQuery
+          if (locEqResult.data) {
+            allowedEquipeIds = locEqResult.data.map((le: any) => le.equipe_id)
+          } else {
+            allowedEquipeIds = ['00000000-0000-0000-0000-000000000000']
+          }
+        }
+
+        let allowedViaturaIds: string[] | null = null
+        let allowedAgentIds: string[] | null = null
+
+        if (allowedEquipeIds.length > 0) {
+          let eqViatQuery = supabase.from('equipe_viaturas').select('viatura_id').in('equipe_id', allowedEquipeIds)
+          eqViatQuery = addTenantFilter(eqViatQuery)
+          const eqViatResult = await eqViatQuery
+          if (eqViatResult.data) {
+            allowedViaturaIds = eqViatResult.data.map((ev: any) => ev.viatura_id)
+          }
+
+          let eqMemQuery = supabase.from('equipe_membros').select('user_id').in('equipe_id', allowedEquipeIds)
+          eqMemQuery = addTenantFilter(eqMemQuery)
+          const eqMemResult = await eqMemQuery
+          if (eqMemResult.data) {
+            allowedAgentIds = eqMemResult.data.map((em: any) => em.user_id)
+          }
+        }
+
+        if (allowedEquipeIds.length > 0) {
+          if (!allowedViaturaIds || allowedViaturaIds.length === 0) allowedViaturaIds = ['00000000-0000-0000-0000-000000000000']
+          if (!allowedAgentIds || allowedAgentIds.length === 0) allowedAgentIds = ['00000000-0000-0000-0000-000000000000']
+        }
+
         // Get vehicle counts by status (filtered by tenant)
         let viaturasQuery = supabase
           .from('viaturas')
-          .select('status_operacional')
+          .select('status_operacional, km_atual, proxima_revisao')
+        if (allowedViaturaIds) {
+          viaturasQuery = viaturasQuery.in('id', allowedViaturaIds)
+        }
         viaturasQuery = addTenantFilter(viaturasQuery)
         const viaturasResult = await viaturasQuery
 
@@ -604,10 +741,18 @@ Deno.serve(async (req) => {
           .from('protocolos_empenho')
           .select(`
             id,
+            agente_responsavel_id,
             data_hora_empenho,
             protocolos_devolucao(data_hora_devolucao)
           `)
           .gte('data_hora_empenho', dataInicioISO)
+
+        if (!isGestorOrAdmin) {
+          protocolosCompletosQuery = protocolosCompletosQuery.eq('agente_responsavel_id', userId)
+        } else if (allowedAgentIds) {
+          protocolosCompletosQuery = protocolosCompletosQuery.in('agente_responsavel_id', allowedAgentIds)
+        }
+
         protocolosCompletosQuery = addTenantFilter(protocolosCompletosQuery)
         const protocolosCompletosResult = await protocolosCompletosQuery
 
@@ -616,7 +761,8 @@ Deno.serve(async (req) => {
           .from('checklists_veiculo')
           .select(`
             km_atual,
-            protocolo_empenho_id
+            protocolo_empenho_id,
+            protocolos_empenho(agente_responsavel_id)
           `)
           .eq('tipo_checklist', 'empenho')
           .not('protocolo_empenho_id', 'is', null)
@@ -638,10 +784,89 @@ Deno.serve(async (req) => {
         // Get protocols by day for chart (filtered by tenant)
         let protocolosPorDiaQuery = supabase
           .from('protocolos_empenho')
-          .select('data_hora_empenho')
+          .select('data_hora_empenho, agente_responsavel_id')
           .gte('data_hora_empenho', dataInicioISO)
+
+        if (allowedAgentIds) {
+          protocolosPorDiaQuery = protocolosPorDiaQuery.in('agente_responsavel_id', allowedAgentIds)
+        }
         protocolosPorDiaQuery = addTenantFilter(protocolosPorDiaQuery)
         const protocolosPorDiaResult = await protocolosPorDiaQuery
+
+        // Get count of return checklists with divergent items (filtered by tenant)
+        let divergenciasQuery = supabase
+          .from('checklists_veiculo')
+          .select('id, checklist_itens!inner(situacao), protocolos_devolucao!inner(agente_responsavel_id)')
+          .eq('tipo_checklist', 'devolucao')
+          .in('checklist_itens.situacao', ['ausente', 'incompleto'])
+
+        if (!isGestorOrAdmin) {
+          divergenciasQuery = divergenciasQuery.eq('protocolos_devolucao.agente_responsavel_id', userId)
+        } else if (allowedAgentIds) {
+          divergenciasQuery = divergenciasQuery.in('protocolos_devolucao.agente_responsavel_id', allowedAgentIds)
+        }
+
+        divergenciasQuery = addTenantFilter(divergenciasQuery)
+        const divergenciasResult = await divergenciasQuery
+        const divergenciasCount = divergenciasResult.data ? divergenciasResult.data.length : 0
+
+        // Get list of recent divergent protocols (filtered by tenant)
+        let divergenciasListQuery = supabase
+          .from('checklists_veiculo')
+          .select(`
+            id,
+            created_at,
+            checklist_itens!inner(situacao),
+            protocolos_devolucao!inner (
+              id,
+              data_hora_devolucao,
+              nome_agente,
+              agente_responsavel_id,
+              protocolos_empenho!inner (
+                id,
+                numero_protocolo,
+                viaturas (prefixo, placa)
+              )
+            )
+          `)
+          .eq('tipo_checklist', 'devolucao')
+          .in('checklist_itens.situacao', ['ausente', 'incompleto'])
+          .order('created_at', { ascending: false })
+          .limit(20)
+
+        if (!isGestorOrAdmin) {
+          divergenciasListQuery = divergenciasListQuery.eq('protocolos_devolucao.agente_responsavel_id', userId)
+        } else if (allowedAgentIds) {
+          divergenciasListQuery = divergenciasListQuery.in('protocolos_devolucao.agente_responsavel_id', allowedAgentIds)
+        }
+
+        divergenciasListQuery = addTenantFilter(divergenciasListQuery)
+        const divergenciasListResult = await divergenciasListQuery
+
+        const divergenciasList = (divergenciasListResult.data || []).map((d: any) => ({
+          numero_protocolo: d.protocolos_devolucao?.protocolos_empenho?.numero_protocolo,
+          data_hora_devolucao: d.protocolos_devolucao?.data_hora_devolucao,
+          nome_agente: d.protocolos_devolucao?.nome_agente,
+          viatura: d.protocolos_devolucao?.protocolos_empenho?.viaturas ?
+            `${d.protocolos_devolucao.protocolos_empenho.viaturas.prefixo} - ${d.protocolos_devolucao.protocolos_empenho.viaturas.placa}` : 'N/A',
+          protocolo_empenho_id: d.protocolos_devolucao?.protocolos_empenho?.id
+        }))
+
+        // Get count of sinistros (filtered by tenant)
+        let sinistrosQuery = supabase
+          .from('sinistros')
+          .select('id', { count: 'exact', head: true })
+          .gte('created_at', dataInicioISO)
+
+        if (!isGestorOrAdmin) {
+          sinistrosQuery = sinistrosQuery.eq('agente_id', userId)
+        } else if (allowedAgentIds) {
+          sinistrosQuery = sinistrosQuery.in('agente_id', allowedAgentIds)
+        }
+
+        sinistrosQuery = addTenantFilter(sinistrosQuery)
+        const sinistrosResult = await sinistrosQuery
+        const sinistrosCount = sinistrosResult.count || 0
 
         // Calculate time average
         let tempoMedioMinutos = 0
@@ -670,6 +895,14 @@ Deno.serve(async (req) => {
           let totalKm = 0
           let count = 0
           checklistsEmpenhoResult.data.forEach((empenho: any) => {
+            // Further filter by Agent rules
+            const protocoloAgenteId = empenho.protocolos_empenho?.agente_responsavel_id
+            if (!isGestorOrAdmin) {
+              if (protocoloAgenteId !== userId) return
+            } else if (allowedAgentIds) {
+              if (!allowedAgentIds.includes(protocoloAgenteId)) return
+            }
+
             const devolucao = checklistsDevolucaoResult.data.find(
               (d: any) => d.protocolos_devolucao?.protocolo_empenho_id === empenho.protocolo_empenho_id
             )
@@ -687,7 +920,10 @@ Deno.serve(async (req) => {
           viaturas: viaturasResult.data,
           protocolosPorDia: protocolosPorDiaResult.data || [],
           tempoMedioMinutos,
-          mediaKm
+          mediaKm,
+          divergenciasCount,
+          divergenciasList,
+          sinistrosCount
         }
         error = viaturasResult.error
         break
@@ -824,6 +1060,274 @@ Deno.serve(async (req) => {
         break
       }
 
+
+      case 'sync_uranus_users': {
+        if (!isGestorOrAdmin) {
+          throw new Error('Unauthorized')
+        }
+
+        const accessToken = params?.access_token || req.headers.get('Authorization')?.replace('Bearer ', '')
+        // Use params.uranusApiUrl if provided (client-specific), else env var
+        const uranusApiUrl = params?.uranusApiUrl || Deno.env.get('URANUS_API_URL')
+        // Use params.master_tenant if provided, else env var
+        const masterTenant = params?.master_tenant || Deno.env.get('URANUS_TENANT')
+
+        if (!uranusApiUrl || !masterTenant || !accessToken) {
+          throw new Error('Configuration or token missing')
+        }
+
+        console.log(`[sync_uranus_users] Starting sync for tenant ${masterTenant}...`)
+
+        // Fetch all users recursively
+        let allUsers: any[] = []
+        let page = 0
+        const limit = 50
+        let hasMore = true
+
+        while (hasMore) {
+          const url = `${uranusApiUrl.replace(/\/$/, '')}/users?page=${page}&limit=${limit}`
+          console.log(`[sync_uranus_users] Fetching URL: ${url}`)
+
+          const resp = await fetch(url, {
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              'X-Tenant': masterTenant,
+              'Content-Type': 'application/json',
+            },
+          })
+
+          if (!resp.ok) {
+            console.error(`[sync_uranus_users] Failed to fetch page ${page}: ${resp.status} ${resp.statusText}`)
+            throw new Error(`Failed to fetch users from Uranus: ${resp.statusText}`)
+          }
+
+          const json = await resp.json()
+          console.log(`[sync_uranus_users] Raw JSON response for page ${page}:`, JSON.stringify(json).substring(0, 500) + '...')
+
+          const users = json.data || json.users || json.items || [] // Try multiple common shapes
+
+          if (page === 0 && users.length === 0) {
+            throw new Error(`DEBUG (Page 0 empty): URL: ${url} | Resp: ${JSON.stringify(json).substring(0, 300)}`);
+          }
+
+          console.log(`[sync_uranus_users] Extracted ${users.length} users from page ${page}`)
+
+          if (users.length > 0) {
+            allUsers = [...allUsers, ...users]
+            page++
+          } else {
+            console.log(`[sync_uranus_users] No more users found on page ${page}. Ending loop.`)
+            hasMore = false
+          }
+        }
+
+        console.log(`[sync_uranus_users] Fetched ${allUsers.length} users. Upserting to tenant_users...`)
+
+        if (allUsers.length > 0) {
+          const upsertData = allUsers.map((u: any) => ({
+            id: u.id,
+            name: u.name,
+            email: u.email,
+            login: u.login,
+            active: u.active ?? true,
+            tenant: userTenant, // Store in the current user's tenant context
+            last_synced_at: new Date().toISOString()
+          }))
+
+          // Batch upsert (Supabase handles batch size, but for huge lists we might need chunking. 
+          // Assuming < 1000 users for now, single batch is fine. If > 1000, consider chunking.)
+          const { error: upsertError } = await supabase
+            .from('tenant_users')
+            .upsert(upsertData)
+
+          if (upsertError) {
+            console.error('[sync_uranus_users] Upsert error:', upsertError)
+            throw upsertError
+          }
+        }
+
+        data = { success: true, count: allUsers.length }
+        error = null
+        break
+      }
+
+      case 'get_uranus_users': {
+        const page = params.page || 0
+        const limit = params.limit || 30
+        const search = params.search || ''
+
+        console.log(`[get_uranus_users] Querying local tenant_users. Page: ${page}, Search: ${search}`)
+
+        let query = supabase
+          .from('tenant_users')
+          .select('*', { count: 'exact' })
+          .eq('active', true)
+          .order('name', { ascending: true })
+          .range(page * limit, (page + 1) * limit - 1)
+
+        // Apply search if present
+        if (search) {
+          query = query.or(`name.ilike.%${search}%,email.ilike.%${search}%,login.ilike.%${search}%`)
+        }
+
+        // Apply tenant filter
+        query = addTenantFilter(query)
+
+        const result = await query
+
+        if (result.error) {
+          console.error('[get_uranus_users] Error:', result.error)
+          throw result.error
+        }
+
+        data = {
+          users: result.data || [],
+          total: result.count || 0
+        }
+        error = null
+        break
+      }
+
+      case 'get_equipes': {
+        if (!isGestorOrAdmin) {
+          throw new Error('Unauthorized')
+        }
+
+        let query = supabase
+          .from('equipes')
+          .select(`
+            *,
+            equipe_membros (*),
+            equipe_viaturas (*, viaturas (prefixo, placa, modelo))
+          `)
+          .order('nome')
+
+        query = addTenantFilter(query)
+        const result = await query
+        data = result.data
+        error = result.error
+        break
+      }
+
+      case 'create_equipe': {
+        if (!isGestorOrAdmin) {
+          throw new Error('Unauthorized')
+        }
+
+        // 1. Create Equipe
+        const equipeData = {
+          nome: params.nome,
+          tenant: userTenant
+        }
+
+        const { data: equipe, error: equipeError } = await supabase
+          .from('equipes')
+          .insert(equipeData)
+          .select()
+          .single()
+
+        if (equipeError) throw equipeError
+
+        // 2. Insert Members
+        if (params.membros && params.membros.length > 0) {
+          const membrosData = params.membros.map((m: any) => ({
+            equipe_id: equipe.id,
+            user_id: m.user_id,
+            user_name: m.user_name,
+            tenant: userTenant
+          }))
+
+          const { error: membrosError } = await supabase
+            .from('equipe_membros')
+            .insert(membrosData)
+
+          if (membrosError) throw membrosError
+        }
+
+        // 3. Insert Viaturas
+        if (params.viaturas && params.viaturas.length > 0) {
+          const viaturasData = params.viaturas.map((vId: string) => ({
+            equipe_id: equipe.id,
+            viatura_id: vId,
+            tenant: userTenant
+          }))
+
+          const { error: viaturasError } = await supabase
+            .from('equipe_viaturas')
+            .insert(viaturasData)
+
+          if (viaturasError) throw viaturasError
+        }
+
+        data = equipe
+        error = null
+        break
+      }
+
+      case 'update_equipe': {
+        if (!isGestorOrAdmin) {
+          throw new Error('Unauthorized')
+        }
+
+        // 1. Update Equipe Name
+        const { error: updateError } = await supabase
+          .from('equipes')
+          .update({ nome: params.nome })
+          .eq('id', params.id)
+          .eq('tenant', userTenant) // Security check
+
+        if (updateError) throw updateError
+
+        // 2. Sync Members (Delete all + Insert new)
+        const { error: deleteMembrosError } = await supabase
+          .from('equipe_membros')
+          .delete()
+          .eq('equipe_id', params.id)
+
+        if (deleteMembrosError) throw deleteMembrosError
+
+        if (params.membros && params.membros.length > 0) {
+          const membrosData = params.membros.map((m: any) => ({
+            equipe_id: params.id,
+            user_id: m.user_id,
+            user_name: m.user_name,
+            tenant: userTenant
+          }))
+
+          const { error: membrosError } = await supabase
+            .from('equipe_membros')
+            .insert(membrosData)
+
+          if (membrosError) throw membrosError
+        }
+
+        // 3. Sync Viaturas (Delete all + Insert new)
+        const { error: deleteViaturasError } = await supabase
+          .from('equipe_viaturas')
+          .delete()
+          .eq('equipe_id', params.id)
+
+        if (deleteViaturasError) throw deleteViaturasError
+
+        if (params.viaturas && params.viaturas.length > 0) {
+          const viaturasData = params.viaturas.map((vId: string) => ({
+            equipe_id: params.id,
+            viatura_id: vId,
+            tenant: userTenant
+          }))
+
+          const { error: viaturasError } = await supabase
+            .from('equipe_viaturas')
+            .insert(viaturasData)
+
+          if (viaturasError) throw viaturasError
+        }
+
+        data = { success: true }
+        error = null
+        break
+      }
+
       case 'create_signed_upload_url': {
         const bucket = params.bucket || 'fotos-checklist'
         const path = params.path
@@ -842,6 +1346,185 @@ Deno.serve(async (req) => {
         }
 
         data = signedData
+        error = null
+        break
+      }
+
+      case 'get_sinistros': {
+        let query = supabase
+          .from('sinistros')
+          .select(`
+            *,
+            protocolos_empenho (numero_protocolo),
+            fotos_sinistro (url_foto)
+          `)
+          .order('created_at', { ascending: false })
+
+        // If not admin/gestor, only show own sinistros
+        if (!isGestorOrAdmin) {
+          query = query.eq('agente_id', userId)
+        }
+
+        query = addTenantFilter(query)
+        const sinistrosResult = await query
+        data = sinistrosResult.data
+        error = sinistrosResult.error
+        break
+      }
+
+      case 'create_sinistro': {
+        // 1. Verify protocol exists
+        const { data: protocolo, error: protocoloError } = await supabase
+          .from('protocolos_empenho')
+          .select('id')
+          .eq('numero_protocolo', params.numero_protocolo)
+          .single()
+
+        if (protocoloError || !protocolo) {
+          throw new Error('Protocolo não encontrado com este número.')
+        }
+
+        // 2. Create Sinistro
+        const sinistroData = {
+          protocolo_empenho_id: protocolo.id,
+          descricao: params.descricao,
+          agente_id: userId,
+          tenant: userTenant
+        }
+
+        const { data: sinistro, error: sinistroError } = await supabase
+          .from('sinistros')
+          .insert(sinistroData)
+          .select()
+          .single()
+
+        if (sinistroError) throw sinistroError
+
+        // 3. Insert Photos
+        if (params.photos && params.photos.length > 0) {
+          const photosToInsert = params.photos.map((photo: any) => ({
+            sinistro_id: sinistro.id,
+            url_foto: photo.url_foto,
+            tenant: userTenant
+          }))
+
+          const { error: photosError } = await supabase
+            .from('fotos_sinistro')
+            .insert(photosToInsert)
+
+          if (photosError) throw photosError
+        }
+
+        data = sinistro
+        error = null
+        break
+      }
+
+      case 'get_localidades': {
+        if (!isGestorOrAdmin) {
+          throw new Error('Unauthorized')
+        }
+        let query = supabase
+          .from('localidades')
+          .select(`
+            *,
+            localidade_equipes (
+              equipe_id,
+              equipes (id, nome)
+            )
+          `)
+          .order('nome')
+        query = addTenantFilter(query)
+        const result = await query
+        data = result.data
+        error = result.error
+        break
+      }
+
+      case 'create_localidade': {
+        if (!isGestorOrAdmin) throw new Error('Unauthorized')
+
+        const localidadeData = {
+          nome: params.nome,
+          endereco: params.endereco,
+          uf: params.uf,
+          cidade: params.cidade,
+          tenant: userTenant
+        }
+
+        const { data: localidade, error: createdError } = await supabase
+          .from('localidades')
+          .insert(localidadeData)
+          .select()
+          .single()
+
+        if (createdError) throw createdError
+
+        if (params.equipes && params.equipes.length > 0) {
+          const equipesData = params.equipes.map((eId: string) => ({
+            localidade_id: localidade.id,
+            equipe_id: eId
+          }))
+          const { error: equipesError } = await supabase
+            .from('localidade_equipes')
+            .insert(equipesData)
+          if (equipesError) throw equipesError
+        }
+
+        data = localidade
+        error = null
+        break
+      }
+
+      case 'update_localidade': {
+        if (!isGestorOrAdmin) throw new Error('Unauthorized')
+
+        const { error: updateError } = await supabase
+          .from('localidades')
+          .update({
+            nome: params.nome,
+            endereco: params.endereco,
+            uf: params.uf,
+            cidade: params.cidade
+          })
+          .eq('id', params.id)
+          .eq('tenant', userTenant)
+
+        if (updateError) throw updateError
+
+        const { error: delError } = await supabase
+          .from('localidade_equipes')
+          .delete()
+          .eq('localidade_id', params.id)
+
+        if (delError) throw delError
+
+        if (params.equipes && params.equipes.length > 0) {
+          const equipesData = params.equipes.map((eId: string) => ({
+            localidade_id: params.id,
+            equipe_id: eId
+          }))
+          const { error: insError } = await supabase
+            .from('localidade_equipes')
+            .insert(equipesData)
+          if (insError) throw insError
+        }
+
+        data = { success: true }
+        error = null
+        break
+      }
+
+      case 'delete_localidade': {
+        if (!isGestorOrAdmin) throw new Error('Unauthorized')
+        let deleteQuery = supabase
+          .from('localidades')
+          .delete()
+          .eq('id', params.id)
+        deleteQuery = addTenantFilter(deleteQuery)
+        const deleteResult = await deleteQuery
+        if (deleteResult.error) throw deleteResult.error
+        data = { deleted: true }
         error = null
         break
       }

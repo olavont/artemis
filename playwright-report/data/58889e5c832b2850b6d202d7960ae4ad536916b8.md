@@ -1,0 +1,43 @@
+# Page snapshot
+
+```yaml
+- generic [ref=e2]:
+  - region "Notifications (F8)":
+    - list
+  - region "Notifications alt+T"
+  - generic [ref=e4]:
+    - generic [ref=e5]:
+      - img "ARTEMIS" [ref=e7]
+      - paragraph [ref=e8]: Gestão de Viaturas Operacionais
+    - generic [ref=e9]:
+      - generic [ref=e10]:
+        - heading "Acesso ao Sistema" [level=3] [ref=e11]:
+          - img [ref=e12]
+          - text: Acesso ao Sistema
+        - paragraph [ref=e14]: Entre com suas credenciais Uranus
+      - generic [ref=e16]:
+        - generic [ref=e17]:
+          - text: Usuário
+          - generic [ref=e18]:
+            - img [ref=e19]
+            - textbox "Usuário" [ref=e22]:
+              - /placeholder: Digite seu usuário...
+              - text: olavo.neto
+        - generic [ref=e23]:
+          - text: Cliente
+          - generic [ref=e24]:
+            - img [ref=e25]
+            - textbox "Cliente" [ref=e27]:
+              - /placeholder: Digite o código do cliente...
+              - text: detrapa
+        - generic [ref=e28]:
+          - text: Senha
+          - generic [ref=e29]:
+            - img [ref=e30]
+            - textbox "Senha" [ref=e33]:
+              - /placeholder: Digite sua senha...
+              - text: helios123
+        - button "Entrar" [ref=e34] [cursor=pointer]:
+          - img
+          - text: Entrar
+```

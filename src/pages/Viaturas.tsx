@@ -7,7 +7,9 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Plus, Search, Eye, Edit, Trash2, X } from "lucide-react";
+import { Plus, Search, Eye, Edit, Trash2, X, Check } from "lucide-react";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useToast } from "@/hooks/use-toast";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { isKeycloakUser, proxyFetch, getCurrentUserId } from "@/hooks/useProxyData";
@@ -17,12 +19,14 @@ interface ItemViatura {
   nome: string;
   categoria: string;
   tipo: string;
+  codigo_patrimonio?: string;
 }
 
 interface SelectedItem {
   item_viatura_id: string;
   quantidade: number;
   nome: string;
+  codigo_patrimonio?: string;
 }
 
 export default function Viaturas() {
@@ -51,6 +55,8 @@ export default function Viaturas() {
     categoria: "",
     tipo: "",
     km_inicial: "",
+    ultima_revisao: "",
+    proxima_revisao: "",
     status_operacional: "disponivel" as "disponivel" | "empenhada" | "manutencao" | "inoperante" | "devolvida" | "acidentada" | "batida",
     observacoes: "",
   });
@@ -120,7 +126,7 @@ export default function Viaturas() {
 
     const { data, error } = await supabase
       .from("itens_viatura")
-      .select("id, nome, categoria, tipo")
+      .select("id, nome, categoria, tipo, codigo_patrimonio")
       .order("nome", { ascending: true });
 
     if (!error && data) {
@@ -137,6 +143,7 @@ export default function Viaturas() {
             item_viatura_id: item.item_viatura_id,
             quantidade: item.quantidade_padrao || 1,
             nome: item.itens_viatura?.nome || "",
+            codigo_patrimonio: item.itens_viatura?.codigo_patrimonio || "",
           }))
         );
       }
@@ -145,7 +152,7 @@ export default function Viaturas() {
 
     const { data, error } = await supabase
       .from("viatura_itens_config")
-      .select("item_viatura_id, quantidade_padrao, itens_viatura(nome)")
+      .select("item_viatura_id, quantidade_padrao, itens_viatura(nome, codigo_patrimonio)")
       .eq("viatura_id", viaturaId);
 
     if (!error && data) {
@@ -154,6 +161,7 @@ export default function Viaturas() {
           item_viatura_id: item.item_viatura_id,
           quantidade: item.quantidade_padrao || 1,
           nome: item.itens_viatura?.nome || "",
+          codigo_patrimonio: item.itens_viatura?.codigo_patrimonio || "",
         }))
       );
     }
@@ -164,7 +172,12 @@ export default function Viaturas() {
     if (item && !selectedItems.find((s) => s.item_viatura_id === itemId)) {
       setSelectedItems([
         ...selectedItems,
-        { item_viatura_id: itemId, quantidade: 1, nome: item.nome },
+        {
+          item_viatura_id: itemId,
+          quantidade: 1,
+          nome: item.nome,
+          codigo_patrimonio: item.codigo_patrimonio
+        },
       ]);
     }
   };
@@ -179,6 +192,22 @@ export default function Viaturas() {
         s.item_viatura_id === itemId ? { ...s, quantidade } : s
       )
     );
+  };
+
+  const handleError = (error: any) => {
+    if (error.message?.includes("viaturas_placa_key") || error.details?.includes("viaturas_placa_key")) {
+      toast({
+        variant: "destructive",
+        title: "Erro ao salvar viatura",
+        description: "Veículo já cadastrado em outra organização.",
+      });
+    } else {
+      toast({
+        variant: "destructive",
+        title: "Erro ao salvar viatura",
+        description: error.message,
+      });
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -197,6 +226,8 @@ export default function Viaturas() {
       observacoes: formData.observacoes || null,
       ano_fabricacao: formData.ano_fabricacao ? parseInt(formData.ano_fabricacao) : null,
       km_inicial: formData.km_inicial ? parseInt(formData.km_inicial) : 0,
+      ultima_revisao: formData.ultima_revisao ? parseInt(formData.ultima_revisao) : 0,
+      proxima_revisao: formData.proxima_revisao ? parseInt(formData.proxima_revisao) : 0,
       status_operacional: formData.status_operacional,
     };
 
@@ -205,7 +236,7 @@ export default function Viaturas() {
       if (isKeycloakUser()) {
         const { error } = await proxyFetch("update_viatura", { id: selectedViatura.id, viatura: dataToSave });
         if (error) {
-          toast({ variant: "destructive", title: "Erro ao atualizar viatura", description: error.message });
+          handleError(error);
         } else {
           await saveViaturaItems(selectedViatura.id);
           toast({ title: "Viatura atualizada!", description: "A viatura foi atualizada com sucesso." });
@@ -216,7 +247,7 @@ export default function Viaturas() {
       } else {
         const { error } = await supabase.from("viaturas").update(dataToSave).eq("id", selectedViatura.id);
         if (error) {
-          toast({ variant: "destructive", title: "Erro ao atualizar viatura", description: error.message });
+          handleError(error);
         } else {
           await saveViaturaItems(selectedViatura.id);
           toast({ title: "Viatura atualizada!", description: "A viatura foi atualizada com sucesso." });
@@ -230,7 +261,7 @@ export default function Viaturas() {
       if (isKeycloakUser()) {
         const { data, error } = await proxyFetch<any>("create_viatura", { viatura: dataToSave });
         if (error) {
-          toast({ variant: "destructive", title: "Erro ao criar viatura", description: error.message });
+          handleError(error);
         } else {
           if (data?.id) await saveViaturaItems(data.id);
           toast({ title: "Viatura criada!", description: "A viatura foi cadastrada com sucesso." });
@@ -241,7 +272,7 @@ export default function Viaturas() {
       } else {
         const { data, error } = await supabase.from("viaturas").insert([dataToSave]).select().single();
         if (error) {
-          toast({ variant: "destructive", title: "Erro ao criar viatura", description: error.message });
+          handleError(error);
         } else {
           if (data?.id) await saveViaturaItems(data.id);
           toast({ title: "Viatura criada!", description: "A viatura foi cadastrada com sucesso." });
@@ -317,6 +348,8 @@ export default function Viaturas() {
       categoria: "",
       tipo: "",
       km_inicial: "",
+      ultima_revisao: "",
+      proxima_revisao: "",
       status_operacional: "disponivel",
       observacoes: "",
     });
@@ -339,6 +372,8 @@ export default function Viaturas() {
       categoria: viatura.categoria || "",
       tipo: viatura.tipo || "",
       km_inicial: viatura.km_inicial?.toString() || "",
+      ultima_revisao: viatura.ultima_revisao?.toString() || "",
+      proxima_revisao: viatura.proxima_revisao?.toString() || "",
       status_operacional: viatura.status_operacional || "disponivel",
       observacoes: viatura.observacoes || "",
     });
@@ -483,33 +518,90 @@ export default function Viaturas() {
                       </SelectContent>
                     </Select>
                   </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="ultima_revisao">Última Revisão (KM) *</Label>
+                    <Input
+                      id="ultima_revisao"
+                      type="number"
+                      value={formData.ultima_revisao}
+                      onChange={(e) => setFormData({ ...formData, ultima_revisao: e.target.value.slice(0, 7) })}
+                      placeholder="0"
+                      maxLength={7}
+                      required
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="proxima_revisao">Próxima Revisão (KM) *</Label>
+                    <Input
+                      id="proxima_revisao"
+                      type="number"
+                      value={formData.proxima_revisao}
+                      onChange={(e) => setFormData({ ...formData, proxima_revisao: e.target.value.slice(0, 7) })}
+                      placeholder="0"
+                      maxLength={7}
+                      required
+                    />
+                  </div>
                 </div>
 
                 {/* Itens da Viatura */}
                 <div className="space-y-3 border-t pt-4">
                   <Label>Itens da Viatura</Label>
                   <div className="flex gap-2">
-                    <Select onValueChange={addItemToViatura}>
-                      <SelectTrigger className="flex-1">
-                        <SelectValue placeholder="Selecionar item para adicionar..." />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {availableItems
-                          .filter((item) => !selectedItems.find((s) => s.item_viatura_id === item.id))
-                          .map((item) => (
-                            <SelectItem key={item.id} value={item.id}>
-                              {item.nome}
-                            </SelectItem>
-                          ))}
-                      </SelectContent>
-                    </Select>
+                    <Popover modal={true}>
+                      <PopoverTrigger asChild>
+                        <Button
+                          variant="outline"
+                          role="combobox"
+                          className="w-full justify-between"
+                        >
+                          Selecionar item para adicionar...
+                          <Search className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                        </Button>
+                      </PopoverTrigger>
+                      <PopoverContent className="w-[400px] p-0">
+                        <Command>
+                          <CommandInput placeholder="Buscar item por nome ou patrimônio..." />
+                          <CommandList className="max-h-[200px] overflow-y-auto">
+                            <CommandEmpty>Nenhum item encontrado.</CommandEmpty>
+                            <CommandGroup>
+                              {availableItems
+                                .filter((item) => !selectedItems.find((s) => s.item_viatura_id === item.id))
+                                .map((item) => (
+                                  <CommandItem
+                                    key={item.id}
+                                    value={`${item.nome} ${item.codigo_patrimonio || ''}`}
+                                    onSelect={() => {
+                                      addItemToViatura(item.id);
+                                    }}
+                                  >
+                                    <div className="flex flex-col">
+                                      <span>{item.nome}</span>
+                                      {item.codigo_patrimonio && (
+                                        <span className="text-xs text-muted-foreground">
+                                          {item.codigo_patrimonio}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </CommandItem>
+                                ))}
+                            </CommandGroup>
+                          </CommandList>
+                        </Command>
+                      </PopoverContent>
+                    </Popover>
                   </div>
 
                   {selectedItems.length > 0 && (
                     <div className="space-y-2 max-h-40 overflow-y-auto">
                       {selectedItems.map((item) => (
                         <div key={item.item_viatura_id} className="flex items-center gap-2 p-2 bg-muted rounded-md">
-                          <span className="flex-1 text-sm">{item.nome}</span>
+                          <div className="flex-1 flex flex-col">
+                            <span className="text-sm">{item.nome}</span>
+                            {item.codigo_patrimonio && (
+                              <span className="text-xs text-muted-foreground">{item.codigo_patrimonio}</span>
+                            )}
+                          </div>
                           <Input
                             type="number"
                             min="1"
@@ -664,6 +756,14 @@ export default function Viaturas() {
                 <div>
                   <p className="text-sm text-muted-foreground">KM Atual</p>
                   <p className="font-medium">{selectedViatura.km_atual?.toLocaleString('pt-BR') || selectedViatura.km_inicial?.toLocaleString('pt-BR') || "0"} km</p>
+                </div>
+                <div>
+                  <p className="text-sm text-muted-foreground">Última Revisão</p>
+                  <p className="font-medium">{selectedViatura.ultima_revisao ? Number(selectedViatura.ultima_revisao).toLocaleString('pt-BR') : "0"} km</p>
+                </div>
+                <div>
+                  <p className="text-sm text-muted-foreground">Próxima Revisão</p>
+                  <p className="font-medium">{selectedViatura.proxima_revisao ? Number(selectedViatura.proxima_revisao).toLocaleString('pt-BR') : "0"} km</p>
                 </div>
                 <div>
                   <p className="text-sm text-muted-foreground">Status Operacional</p>

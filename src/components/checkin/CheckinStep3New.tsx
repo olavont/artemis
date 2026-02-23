@@ -16,6 +16,7 @@ interface EquipmentItem {
   tipo: string;
   quantidade_padrao: number;
   obrigatoriedade: string;
+  codigo_patrimonio?: string | null;
 }
 
 interface ItemStatus {
@@ -40,13 +41,13 @@ export function CheckinStep3New({ viaturaId, data, onChange }: CheckinStep3NewPr
 
   const fetchItems = async () => {
     setLoading(true);
-    
+
     let formattedItems: EquipmentItem[] = [];
 
     // Use proxy for Keycloak users
     if (isKeycloakUser()) {
       const { data: proxyData, error: proxyError } = await proxyFetch<any[]>("get_viatura_itens_config", { viatura_id: viaturaId });
-      
+
       if (proxyError) {
         console.error("Error fetching items via proxy:", proxyError);
         setLoading(false);
@@ -62,7 +63,8 @@ export function CheckinStep3New({ viaturaId, data, onChange }: CheckinStep3NewPr
           categoria: item.itens_viatura.categoria,
           tipo: item.itens_viatura.tipo,
           quantidade_padrao: item.quantidade_padrao || 1,
-          obrigatoriedade: item.obrigatoriedade
+          obrigatoriedade: item.obrigatoriedade,
+          codigo_patrimonio: item.itens_viatura.codigo_patrimonio
         }));
     } else {
       // Direct Supabase query for regular users
@@ -77,7 +79,8 @@ export function CheckinStep3New({ viaturaId, data, onChange }: CheckinStep3NewPr
             nome,
             descricao,
             categoria,
-            tipo
+            tipo,
+            codigo_patrimonio
           )
         `)
         .eq("viatura_id", viaturaId);
@@ -97,7 +100,8 @@ export function CheckinStep3New({ viaturaId, data, onChange }: CheckinStep3NewPr
           categoria: item.itens_viatura!.categoria,
           tipo: item.itens_viatura!.tipo,
           quantidade_padrao: item.quantidade_padrao || 1,
-          obrigatoriedade: item.obrigatoriedade
+          obrigatoriedade: item.obrigatoriedade,
+          codigo_patrimonio: item.itens_viatura!.codigo_patrimonio
         }));
     }
 
@@ -117,20 +121,20 @@ export function CheckinStep3New({ viaturaId, data, onChange }: CheckinStep3NewPr
   };
 
   const handleStatusChange = (itemId: string, situacao: string) => {
-    const newData = data.map(item => 
+    const newData = data.map(item =>
       item.item_id === itemId ? { ...item, situacao } : item
     );
-    
+
     // Add item if not exists
     if (!newData.find(item => item.item_id === itemId)) {
       newData.push({ item_id: itemId, situacao, observacao: "" });
     }
-    
+
     onChange(newData);
   };
 
   const handleObservacaoChange = (itemId: string, observacao: string) => {
-    const newData = data.map(item => 
+    const newData = data.map(item =>
       item.item_id === itemId ? { ...item, observacao } : item
     );
     onChange(newData);
@@ -216,15 +220,22 @@ export function CheckinStep3New({ viaturaId, data, onChange }: CheckinStep3NewPr
             <h3 className="text-lg font-semibold border-b pb-2">
               {getCategoriaLabel(categoria)}
             </h3>
-            
+
             {categoryItems.map(item => {
               const status = getItemStatus(item.id);
-              
+
               return (
                 <div key={item.id} className="space-y-3 p-4 border rounded-lg">
                   <div className="flex items-start justify-between">
                     <div>
-                      <p className="font-medium">{item.nome}</p>
+                      <div className="flex items-center gap-2">
+                        <p className="font-medium">{item.nome}</p>
+                        {item.codigo_patrimonio && (
+                          <Badge variant="outline" className="text-[10px] h-5 px-1.5 font-mono bg-muted/50">
+                            Cód: {item.codigo_patrimonio}
+                          </Badge>
+                        )}
+                      </div>
                       {item.descricao && (
                         <p className="text-sm text-muted-foreground">{item.descricao}</p>
                       )}

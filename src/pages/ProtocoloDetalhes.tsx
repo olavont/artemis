@@ -40,7 +40,7 @@ export default function ProtocoloDetalhes() {
   const fetchProtocolo = async () => {
     // Keycloak users do not have a Supabase session JWT, so we must use the proxy edge function.
     if (isKeycloakUser() && id) {
-      const { data, error } = await proxyFetch<any>("get_protocolo_details", { id });
+      const { data, error } = await proxyFetch<any>("get_protocolo", { id });
 
       if (error) {
         const msg = error.message || "";
@@ -103,7 +103,7 @@ export default function ProtocoloDetalhes() {
             item_viatura_id,
             situacao,
             observacoes,
-            itens_viatura (id, nome, categoria)
+            itens_viatura (id, nome, categoria, codigo_patrimonio)
           )
         ),
         protocolos_devolucao (
@@ -131,7 +131,7 @@ export default function ProtocoloDetalhes() {
               item_viatura_id,
               situacao,
               observacoes,
-              itens_viatura (id, nome, categoria)
+              itens_viatura (id, nome, categoria, codigo_patrimonio)
             )
           )
         )
@@ -200,7 +200,7 @@ export default function ProtocoloDetalhes() {
       data
     } = await supabase.from("viatura_itens_config").select(`
         *,
-        itens_viatura (id, nome, categoria, tipo)
+        itens_viatura (id, nome, categoria, tipo, codigo_patrimonio)
       `).eq("viatura_id", viaturaId);
     setItensViatura(data || []);
   };
@@ -274,15 +274,7 @@ export default function ProtocoloDetalhes() {
     if (nivel <= 3) return "3/4";
     return "4/4 (Cheio)";
   };
-  const getNivelOleoLabel = (nivel: string | null) => {
-    if (!nivel) return "-";
-    const labels: Record<string, string> = {
-      alto: "Alto",
-      medio: "Médio",
-      baixo: "Baixo"
-    };
-    return labels[nivel] || nivel;
-  };
+
   const getCondicoesMecanicasLabel = (condicao: string | null) => {
     if (!condicao) return "-";
     return condicao === "em_condicoes" ? "Em Condições" : "Sem Condições";
@@ -322,6 +314,23 @@ export default function ProtocoloDetalhes() {
   const checklistDevolucao = devolucao?.checklists_veiculo?.[0] || protocolo.checklists_veiculo?.find((c: any) => c.tipo_checklist === "devolucao");
   const fotosEmpenho = fotos.filter(f => f.protocolo_empenho_id && !f.protocolo_devolucao_id);
   const fotosDevolucao = fotos.filter(f => f.protocolo_devolucao_id);
+
+  // Split finalidade de uso and general observation
+  let finalidadeUso = "-";
+  let obsGeralEmpenho = protocolo.observacoes || "";
+
+  if (obsGeralEmpenho) {
+    const parts = obsGeralEmpenho.split('\n\n');
+    if (parts.length > 1) {
+      finalidadeUso = parts[0];
+      obsGeralEmpenho = parts.slice(1).join('\n\n');
+    } else {
+      if (obsGeralEmpenho.includes(" - Obs:") || obsGeralEmpenho.length < 150) {
+        finalidadeUso = obsGeralEmpenho;
+        obsGeralEmpenho = "";
+      }
+    }
+  }
   return <div className="space-y-6">
     <div className="flex items-center justify-between print:hidden">
       <div className="flex items-center gap-4">
@@ -410,8 +419,15 @@ export default function ProtocoloDetalhes() {
               </div>
               <div className="flex items-center gap-2">
                 <User className="w-4 h-4 text-muted-foreground" />
-                <span className="text-sm text-muted-foreground">Agente:</span>
+                <span className="text-sm text-muted-foreground">Condutor:</span>
                 <span className="font-medium">{protocolo.nome_agente || protocolo.profiles?.nome || "-"}</span>
+              </div>
+              <div className="flex items-start gap-2 mt-2">
+                <FileText className="w-4 h-4 text-muted-foreground mt-0.5" />
+                <div>
+                  <span className="text-sm text-muted-foreground">Finalidade / Motivo: </span>
+                  <span className="font-medium text-sm">{finalidadeUso}</span>
+                </div>
               </div>
             </div>
 
@@ -434,10 +450,7 @@ export default function ProtocoloDetalhes() {
                   </p>
                   <p className="font-semibold">{getNivelCombustivelLabel(checklistEmpenho?.nivel_combustivel)}</p>
                 </div>
-                <div className="p-2 bg-muted rounded">
-                  <p className="text-xs text-muted-foreground">Nível Óleo</p>
-                  <p className="font-semibold">{getNivelOleoLabel(checklistEmpenho?.nivel_oleo)}</p>
-                </div>
+
                 <div className="p-2 bg-muted rounded">
                   <p className="text-xs text-muted-foreground flex items-center gap-1">
                     <Wrench className="w-3 h-3" /> Mecânica
@@ -461,7 +474,10 @@ export default function ProtocoloDetalhes() {
                   {itensViatura.map((config: any) => {
                     const validacao = checklistEmpenho?.checklist_itens?.find((item: any) => item.item_viatura_id === config.item_viatura_id || item.itens_viatura?.id === config.itens_viatura?.id);
                     return <div key={config.id} className="flex items-center justify-between text-sm p-1 border-b">
-                      <span>{config.itens_viatura?.nome}</span>
+                      <span>
+                        {config.itens_viatura?.nome}
+                        {config.itens_viatura?.codigo_patrimonio && <span className="text-xs text-muted-foreground ml-2">(Cód: {config.itens_viatura.codigo_patrimonio})</span>}
+                      </span>
                       {validacao ? <span className={`font-medium ${getSituacaoItemColor(validacao.situacao)}`}>
                         {getSituacaoItemLabel(validacao.situacao)}
                       </span> : <span className="text-muted-foreground">Não verificado</span>}
@@ -528,7 +544,7 @@ export default function ProtocoloDetalhes() {
               </div>
               <div className="flex items-center gap-2">
                 <User className="w-4 h-4 text-muted-foreground" />
-                <span className="text-sm text-muted-foreground">Agente:</span>
+                <span className="text-sm text-muted-foreground">Condutor:</span>
                 <span className="font-medium">{devolucao?.nome_agente || devolucao?.profiles?.nome || "-"}</span>
               </div>
             </div>
@@ -552,10 +568,7 @@ export default function ProtocoloDetalhes() {
                   </p>
                   <p className="font-semibold">{checklistDevolucao ? getNivelCombustivelLabel(checklistDevolucao.nivel_combustivel) : "-"}</p>
                 </div>
-                <div className="p-2 bg-muted rounded">
-                  <p className="text-xs text-muted-foreground">Nível Óleo</p>
-                  <p className="font-semibold">{checklistDevolucao ? getNivelOleoLabel(checklistDevolucao.nivel_oleo) : "-"}</p>
-                </div>
+
                 <div className="p-2 bg-muted rounded">
                   <p className="text-xs text-muted-foreground flex items-center gap-1">
                     <Wrench className="w-3 h-3" /> Mecânica
@@ -589,7 +602,10 @@ export default function ProtocoloDetalhes() {
                   {itensViatura.map((config: any) => {
                     const validacao = checklistDevolucao?.checklist_itens?.find((item: any) => item.item_viatura_id === config.item_viatura_id || item.itens_viatura?.id === config.itens_viatura?.id);
                     return <div key={config.id} className="flex items-center justify-between text-sm p-1 border-b">
-                      <span>{config.itens_viatura?.nome}</span>
+                      <span>
+                        {config.itens_viatura?.nome}
+                        {config.itens_viatura?.codigo_patrimonio && <span className="text-xs text-muted-foreground ml-2">(Cód: {config.itens_viatura.codigo_patrimonio})</span>}
+                      </span>
                       {validacao ? <span className={`font-medium ${getSituacaoItemColor(validacao.situacao)}`}>
                         {getSituacaoItemLabel(validacao.situacao)}
                       </span> : <span className="text-muted-foreground">Não verificado</span>}
@@ -634,14 +650,14 @@ export default function ProtocoloDetalhes() {
       </div>
 
       {/* Observações Gerais */}
-      {(protocolo.observacoes || devolucao?.observacoes) && <Card>
+      {(obsGeralEmpenho || devolucao?.observacoes) && <Card>
         <CardHeader className="pb-2">
           <CardTitle className="text-lg">Observações Gerais</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          {protocolo.observacoes && <div>
+          {obsGeralEmpenho && <div>
             <p className="text-sm font-medium text-muted-foreground">Empenho:</p>
-            <p className="whitespace-pre-wrap">{protocolo.observacoes}</p>
+            <p className="whitespace-pre-wrap">{obsGeralEmpenho}</p>
           </div>}
           {devolucao?.observacoes && <div>
             <p className="text-sm font-medium text-muted-foreground">Devolução:</p>

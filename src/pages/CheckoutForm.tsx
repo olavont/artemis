@@ -49,7 +49,6 @@ export default function CheckoutForm() {
   // Step 2 data
   const [step2Data, setStep2Data] = useState({
     nivel_combustivel: "",
-    nivel_oleo: "",
     condicoes_mecanicas: "",
     condicoes_mecanicas_observacao: ""
   });
@@ -197,10 +196,6 @@ export default function CheckoutForm() {
   const validateStep2 = () => {
     if (!step2Data.nivel_combustivel) {
       toast({ variant: "destructive", title: "Erro", description: "Nível de combustível é obrigatório" });
-      return false;
-    }
-    if (!step2Data.nivel_oleo) {
-      toast({ variant: "destructive", title: "Erro", description: "Nível de óleo é obrigatório" });
       return false;
     }
     if (!step2Data.condicoes_mecanicas) {
@@ -363,7 +358,7 @@ export default function CheckoutForm() {
           latitude_devolucao: step1Data.latitude,
           longitude_devolucao: step1Data.longitude,
           km_atual: kmValue,
-          nivel_oleo: step2Data.nivel_oleo,
+          nivel_oleo: null,
           nivel_combustivel: parseFloat(step2Data.nivel_combustivel.replace("/", ".")) || null,
           condicoes_mecanicas: step2Data.condicoes_mecanicas,
           checklist_observacoes: step2Data.condicoes_mecanicas_observacao || null,
@@ -423,7 +418,7 @@ export default function CheckoutForm() {
           protocolo_devolucao_id: devolucao.id,
           tipo_checklist: "devolucao",
           km_atual: kmValue,
-          nivel_oleo: step2Data.nivel_oleo,
+          nivel_oleo: null,
           nivel_combustivel: parseFloat(step2Data.nivel_combustivel.replace("/", ".")) || null,
           condicoes_mecanicas: step2Data.condicoes_mecanicas as "em_condicoes" | "sem_condicoes",
           observacoes: step2Data.condicoes_mecanicas_observacao || null

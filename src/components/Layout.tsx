@@ -10,6 +10,9 @@ import {
   LogOut,
   Menu,
   X,
+  AlertTriangle,
+  Users,
+  MapPin,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { NavLink } from "@/components/NavLink";
@@ -134,32 +137,36 @@ export default function Layout({ children }: LayoutProps) {
     if (keycloakUser) {
       localStorage.removeItem("keycloak_user");
       localStorage.removeItem("keycloak_tokens");
+      localStorage.removeItem("user_tenant");
+      // Keep client_config for next login if needed, or clear it? Better keep it or Auth will fetch again.
 
       toast({
         title: "Logout realizado",
         description: "Até logo!",
       });
 
-      // Redirect to Keycloak logout with id_token_hint for proper session end
-      const keycloakBaseUrl = "https://account.des.aureaphigital.com:8443";
-      const realm = "des-aureaphigital";
-      const postLogoutRedirect = `${window.location.origin}/auth`;
+      // 1. Try to get config from localStorage (saved by Auth.tsx)
+      let keycloakBaseUrl = "https://account.des.aureaphigital.com:8443";
+      let realm = "des-aureaphigital";
+      let clientId = "app_artemis";
 
-      let logoutUrl = `${keycloakBaseUrl}/realms/${realm}/protocol/openid-connect/logout?post_logout_redirect_uri=${encodeURIComponent(postLogoutRedirect)}&client_id=appmob_artemis_des_password_credential`;
+      try {
+        const storedConfig = localStorage.getItem("client_config");
+        if (storedConfig) {
+          const config = JSON.parse(storedConfig);
+          // Strip trailing slashes
+          const strip = (s: string) => s?.endsWith('/') ? s.slice(0, -1) : s;
 
-      // Add id_token_hint if available for proper logout
-      if (keycloakTokens) {
-        try {
-          const tokens = JSON.parse(keycloakTokens);
-          if (tokens.id_token) {
-            logoutUrl += `&id_token_hint=${tokens.id_token}`;
-          }
-        } catch (e) {
-          // Ignore parsing errors
+          if (config.VITE_KEYCLOAK_BASE_URL) keycloakBaseUrl = strip(config.VITE_KEYCLOAK_BASE_URL);
+          if (config.VITE_KEYCLOAK_REALM) realm = config.VITE_KEYCLOAK_REALM;
+          if (config.VITE_KEYCLOAK_CLIENT_ID) clientId = config.VITE_KEYCLOAK_CLIENT_ID;
         }
+      } catch (e) {
+        console.warn("Failed to parse client_config for logout", e);
       }
 
-      window.location.href = logoutUrl;
+      // Local Logout only (since we use Password Grant via proxy, no browser session to clear)
+      navigate("/auth");
       return;
     }
 
@@ -183,7 +190,14 @@ export default function Layout({ children }: LayoutProps) {
     { to: "/viaturas", icon: Car, label: "Viaturas" },
     { to: "/itens", icon: Package, label: "Itens" },
     { to: "/protocolos", icon: ClipboardList, label: "Protocolos" },
+    { to: "/sinistros", icon: AlertTriangle, label: "Sinistros" },
   ];
+
+  // Add Equipes and Localidades only for Gestor/Admin
+  if (profile?.perfil === "gestor" || profile?.perfil === "admin") {
+    navItems.push({ to: "/equipes", icon: Users, label: "Equipes" });
+    navItems.push({ to: "/localidades", icon: MapPin, label: "Localidades" });
+  }
 
   return (
     <div className="min-h-screen bg-muted/30">
@@ -219,6 +233,12 @@ export default function Layout({ children }: LayoutProps) {
                 </p>
                 <p className="text-xs text-sidebar-foreground/70 truncate">
                   {profile?.perfil || "Usuário"}
+                </p>
+                <p className="text-xs text-sidebar-foreground/50 truncate">
+                  {localStorage.getItem("user_tenant")?.toUpperCase() || "TENANT"}
+                </p>
+                <p className="text-[10px] text-sidebar-foreground/40">
+                  v0.0.3
                 </p>
               </div>
               <Button
@@ -275,6 +295,12 @@ export default function Layout({ children }: LayoutProps) {
                     </p>
                     <p className="text-xs text-sidebar-foreground/70 truncate capitalize">
                       {profile?.perfil || "Usuário"}
+                    </p>
+                    <p className="text-xs text-sidebar-foreground/50 truncate">
+                      {localStorage.getItem("user_tenant")?.toUpperCase() || "TENANT"}
+                    </p>
+                    <p className="text-[10px] text-sidebar-foreground/40">
+                      v0.0.3
                     </p>
                   </div>
                 </div>

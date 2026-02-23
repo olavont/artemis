@@ -83,6 +83,51 @@ export async function proxyFetch<T>(
 
       console.log("[useProxyData] Calling proxy-data:", { functionUrl, action, userId });
 
+      let payload = { action, userId, params };
+
+      // Add access_token and config if available
+      const tokensStr = localStorage.getItem("keycloak_tokens");
+      const configStr = localStorage.getItem("client_config");
+
+      let additionalParams = {};
+
+      if (tokensStr) {
+        try {
+          const tokens = JSON.parse(tokensStr);
+          if (tokens.token) {
+            additionalParams = { ...additionalParams, access_token: tokens.token };
+          }
+        } catch (e) {
+          console.error("[useProxyData] Failed to parse keycloak_tokens:", e);
+        }
+      }
+
+      if (configStr) {
+        try {
+          const config = JSON.parse(configStr);
+          if (config.VITE_URANUS_API_URL) {
+            // Remove trailing slash just in case
+            const cleanUrl = config.VITE_URANUS_API_URL.replace(/\/$/, "");
+            additionalParams = { ...additionalParams, uranusApiUrl: cleanUrl };
+          }
+          if (config.VITE_URANUS_MASTER_TENANT) {
+            additionalParams = { ...additionalParams, master_tenant: config.VITE_URANUS_MASTER_TENANT };
+          }
+        } catch (e) {
+          console.error("[useProxyData] Failed to parse client_config:", e);
+        }
+      }
+
+      if (Object.keys(additionalParams).length > 0) {
+        payload = {
+          ...payload,
+          params: {
+            ...params,
+            ...additionalParams
+          }
+        };
+      }
+
       const response = await fetch(functionUrl, {
         method: "POST",
         headers: {
@@ -90,7 +135,7 @@ export async function proxyFetch<T>(
           "Authorization": `Bearer ${SUPABASE_PUBLISHABLE_KEY}`,
           "apikey": SUPABASE_PUBLISHABLE_KEY,
         },
-        body: JSON.stringify({ action, userId, params }),
+        body: JSON.stringify(payload),
       });
 
       const responseData = await response.json();
